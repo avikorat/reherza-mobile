@@ -1,6 +1,6 @@
 // One runnable check for the rehearsal helpers: `node dev/check-rehearsal.ts`.
 import assert from 'node:assert/strict';
-import { buildSequence, feedEndpointer, feedLevel, findRedoStep, lineCoverage, LineTurn, newEndpointer, newLevelGate, silenceWindowMs, tokens, volumeToDb, wordDiff, sceneWindow } from '../src/lib/rehearsal.ts';
+import { buildSequence, feedEndpointer, feedLevel, findRedoStep, followProgress, lineCoverage, LineTurn, newEndpointer, newLevelGate, silenceWindowMs, tokens, volumeToDb, wordDiff, sceneWindow } from '../src/lib/rehearsal.ts';
 import type { PlayableLine } from '../src/types.ts';
 
 const L = (i: number, mine: boolean, text = 'one two three four'): PlayableLine =>
@@ -89,4 +89,17 @@ assert.deepEqual(d.extras, ['gonna']);
 assert.deepEqual(wordDiff('And no — I did.', 'and no i did').words.map((w) => w.status), ['matched', 'matched', 'matched', 'matched', 'matched']);
 assert.equal(sceneWindow(lines, 2, -1), 'AI: one two three four\nME: one two three four');
 
+// Word follower: forward-only, in line order, tolerant of misheard words.
+{
+  const l = "No, no, no — I told you I'd be back.";
+  assert.equal(followProgress(l, ''), 0);
+  assert.equal(followProgress(l, 'no'), 1);
+  assert.equal(followProgress(l, 'no no no'), 4, 'repeated words advance one by one; the dash rides along');
+  assert.equal(followProgress(l, 'no no no I told', 0), 6);
+  assert.equal(followProgress(l, 'no', 6), 6, 'a recognizer revision never moves it back');
+  assert.equal(followProgress(l, "no no no i told you i'd be back"), 10, 'whole line');
+  assert.equal(followProgress(l, 'no no no i told you id be bach'), 10, 'a misheard last word still ends it');
+  assert.equal(followProgress('Get back to the back room', 'back'), 2, 'a word that repeats later aligns to its first place');
+  assert.equal(followProgress('Hello there', 'something else entirely'), 0, 'unrelated speech does not move it');
+}
 console.log('rehearsal helpers ok');

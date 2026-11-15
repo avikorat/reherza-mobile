@@ -211,6 +211,46 @@ export class LineTurn {
   speechLost() { this.contentSignal = false; }
 }
 
+// ── Word follower ─────────────────────────────────────────────────────────
+// How far into the line the actor has got: the number of the line's words
+// (punctuation-only tokens included as they're passed) up to the last one
+// recognized. It only moves forward within a line — a recognizer revising a
+// word, or starting a new segment, never un-highlights what was said — and
+// it follows the line's order, so a repeated word ("no, no, no") or a word
+// that also appears later in the line doesn't jump ahead.
+
+/** Progress through `expected` given the latest `transcript`; never below `prev`.
+ *  The transcript is aligned to a *prefix* of the line (edit distance over
+ *  words, punctuation ignored): the prefix it fits best is how far the actor
+ *  has got. Ties go to the prefix ending on the word just heard, then to the
+ *  shorter one, so a single "no" in "No, no, no" is one word, not three. */
+export function followProgress(expected: string, transcript: string, prev = 0): number {
+  const raw = expected.trim().split(/\s+/).filter(Boolean);
+  const exp: Array<{ w: string; at: number }> = [];
+  raw.forEach((t, at) => { const w = norm(t); if (w) exp.push({ w, at }); });
+  const spk = transcript.trim().split(/\s+/).map(norm).filter(Boolean);
+  if (!exp.length || !spk.length) return prev;
+  const n = exp.length, m = spk.length;
+  // D[i][j]: edits between the line's first i words and the first j heard.
+  const D = Array.from({ length: n + 1 }, (_, i) => { const r = new Array<number>(m + 1).fill(0); r[0] = i; return r; });
+  for (let j = 0; j <= m; j++) D[0][j] = j;
+  for (let i = 1; i <= n; i++)
+    for (let j = 1; j <= m; j++)
+      D[i][j] = Math.min(D[i - 1][j] + 1, D[i][j - 1] + 1, D[i - 1][j - 1] + (exp[i - 1].w === spk[j - 1] ? 0 : 1));
+  let best = 0;
+  for (let i = 1; i <= n; i++) {
+    const endsOnHeard = (k: number) => k > 0 && exp[k - 1].w === spk[m - 1];
+    if (D[i][m] < D[best][m] || (D[i][m] === D[best][m] && endsOnHeard(i) && !endsOnHeard(best))) best = i;
+  }
+  // A misheard last word: the whole line fits as well as all but its end.
+  if (best === n - 1 && D[n][m] <= D[n - 1][m] && m >= n) best = n;
+  if (best === 0) return prev;
+  let progress = exp[best - 1].at + 1;
+  // Carry trailing punctuation ("…", "—") along with the word before it.
+  while (progress < raw.length && !norm(raw[progress])) progress++;
+  return Math.max(prev, progress);
+}
+
 // ── TTS payloads ──────────────────────────────────────────────────────────
 
 const ctx = (l: ParsedLine | undefined) => (l ? `${l.speaker}: ${l.text}` : undefined);

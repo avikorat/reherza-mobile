@@ -17,17 +17,19 @@ import {
   type AnalyzeDeliveryBody, type PrepBatch,
 } from '../api';
 import {
-  cacheClip, leaveRehearsalAudioMode, micPermission,
-  playClip, preloadClip, putFile, startRecording, stopPlayback, stopRecording, type MicPermission, type RecordedAudio,
+  cacheClip, clipKey, leaveRehearsalAudioMode, micPermission,
+  playClip, preloadClip, putFile, type ClipEnd, startRecording, stopPlayback, stopRecording, type MicPermission, type RecordedAudio,
 } from '../lib/audio';
 import { askMicrophone, openSettingsForPermission } from '../lib/permissions';
 import { useReduceMotion } from '../lib/motion';
 import {
-  buildSequence, clip, estimateDuration, expectedMs, findRedoStep, LineTurn, newLevelGate, PATIENT_MS,
+  buildSequence, clip, estimateDuration, expectedMs, findRedoStep, followProgress, LineTurn, newLevelGate, PATIENT_MS,
   sceneWindow, ttsContext,
 } from '../lib/rehearsal';
 import { ensureSpeechPermission, listenForLine } from '../lib/speech';
 import SpokenLine, { createSpokenStore } from '../components/SpokenLine';
+import DiagSheet from '../components/DiagSheet';
+import { diag, newRunId } from '../lib/diag';
 import { fonts, radii, palette, buttonSpacing, brandGradient, brandGradientLocations, gradientStart, gradientEnd, PRESS_OPACITY, controlPill } from '../theme';
 import type { LineResult, PlayableLine, Project, RecordingClip, RootStackParamList, SessionFeedback, TranscriptResult, UsageInfo } from '../types';
 
@@ -104,6 +106,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   // the bar without re-rendering the room.
   const level = useRef(new Animated.Value(0)).current;
   const [deviceLoss, setDeviceLoss] = useState<string | null>(null);
+  const [diagOpen, setDiagOpen] = useState(false);
   // Word-by-word recognition runs beside the m4a recorder: it only decides
   // when the line ends and drives the highlight; scoring still uses the m4a.
   const speechOkRef = useRef(false);
@@ -128,7 +131,8 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   const turnRef = useRef<LineTurn>(new LineTurn('', 0, PATIENT_MS, { current: newLevelGate() }));
   const gate = useRef(newLevelGate());
   const recordStartAt = useRef(0);
-  const words = useRef<{ heard: boolean; stop: () => void }>({ heard: false, stop: () => {} });
+  const words = useRef<{ heard: boolean; stop: () => Promise<void> }>({ heard: false, stop: () => Promise.resolve() });
+  const runIdRef = useRef(newRunId());
   const linesRef = useRef<PlayableLine[]>([]);
   const seqRef = useRef<number[]>([]);
 
@@ -138,6 +142,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   const setRedo = (n: number) => { redoRef.current = n; setRedoCount(n); };
   const showToast = useToast();
   const limitShown = useRef(false);
+  const mockShown = useRef(false);
   const toast = (text: string) => { setNotice(text); setTimeout(() => setNotice((n) => (n === text ? null : n)), 4500); };
 
   // Line-card entry animation (the web's fadeSlideUp, 0.3 s).
@@ -242,7 +247,11 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         sceneTitle: project?.title,
         projectId,
       });
-      const uri = res.mock ? null : await cacheClip(`${projectId}-${idx}`, res.audioBase64, res.mimeType);
+      // Keyed by content as well as line: an edited line or a new voice must
+      // not replay the old file.
+      const voiceId = voiceMap.current[line.speaker] || FALLBACK_VOICE;
+      const uri = res.mock ? null : await cacheClip(`${projectId}-${idx}-${clipKey(`${voiceId}|${line.text}`)}`, res.audioBase64, res.mimeType);
+      if (res.mock && !mockShown.current) { mockShown.current = true; showToast({ title: 'Your scene partner is silent', description: 'The server sent placeholder audio instead of real voices (no voice key is set up on it), so those lines run as silent reads.', variant: 'destructive' }); }
       return { uri, mimeType: res.mimeType, mock: Boolean(res.mock), base64: res.audioBase64 };
     })();
     prefetched.current.set(idx, p);
@@ -372,11 +381,31 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         return;
       }
     }
+    // The partner speaks only once your last line's mic is fully released
+    // (recorder stopped, recognizer ended): a recognizer still closing can
+    // take audio focus, and expo-audio pauses every player when focus is lost.
+    await pendingCapture.current;
     if (epoch !== epochRef.current) return;
-    setPhaseBoth('speaking');
-    if (ai.uri) await playClip(ai.uri);
-    else await sleep(estimateDuration(line.text));
+    const tag = { run: runIdRef.current, line: sq[s] };
+    let end: ClipEnd;
+    if (ai.uri) {
+      // Stays "loading" until sound is actually playing.
+      end = await playClip(ai.uri, false, () => { if (epoch === epochRef.current) setPhaseBoth('speaking'); }, tag);
+    } else {
+      setPhaseBoth('speaking');
+      await sleep(estimateDuration(line.text));
+      end = 'ended';
+    }
     if (epoch !== epochRef.current) return;
+    // A call or another app took the audio: pause on this line, as Pause does.
+    if (end === 'interrupted') { void handlePause(); return; }
+    // It never played after retries: not counted as spoken. The error card
+    // offers Try again (replays this line) and Skip line.
+    if (end !== 'ended') {
+      setErrorMsg('Your partner’s line didn’t play on this device. Try again, or skip it to carry on.');
+      setPhaseBoth('error');
+      return;
+    }
     played.current.add(sq[s]);
     void processStep(s + 1);
   };
@@ -389,9 +418,25 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     const turn = new LineTurn(text, expectedMs(text), PATIENT_MS, gate);
     turnRef.current = turn;
     level.setValue(0);
-    stopWords();
-    spoken.set('');
+    spoken.set(0);
     if (micRef.current !== 'granted') return; // manual mode: Done only
+    // The previous line's recorder and recognizer must be fully closed first
+    // (two lines of yours in a row): a second recorder started while the
+    // first is stopping fails as "mic in use" on Android.
+    await pendingCapture.current;
+    if (epoch !== epochRef.current) return;
+    const tag = { run: runIdRef.current, line: sq[s] };
+    // "Listening" only once the recorder is running and, with recognition,
+    // the recognizer is ready too (or has had 2 s to get there).
+    let recReady = false;
+    let sttReady = !speechOkRef.current;
+    const ready = () => { if (recReady && sttReady && epoch === epochRef.current) setListening(true); };
+    // Recognition starts first, alongside the recorder rather than after it,
+    // so the follower hears the first words too.
+    if (speechOkRef.current) {
+      startWords(text, turn, epoch, tag, () => { sttReady = true; ready(); });
+      setTimeout(() => { sttReady = true; ready(); }, 2000);
+    }
     try {
       await startRecording((sample) => {
         if (epoch !== epochRef.current || phaseRef.current !== 'my-turn') return;
@@ -399,9 +444,11 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         if (turn.level(sample.db, Date.now())) void handleDone();
       });
       recordStartAt.current = Date.now();
-      if (epoch === epochRef.current) setListening(true);
-      if (epoch === epochRef.current && speechOkRef.current) startWords(text, turn, epoch);
-    } catch {
+      diag('mic.recording', tag);
+      recReady = true;
+      ready();
+    } catch (err) {
+      diag('mic.failed', { ...tag, message: err instanceof Error ? err.message : String(err) });
       if (epoch === epochRef.current) onDeviceLoss('in-use');
     }
   };
@@ -409,18 +456,26 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   // Recognition only feeds the turn its words: how much of the line has been
   // said decides how much silence ends it, as on the web. The recorder's meter
   // stays the clock for silence either way.
-  const startWords = (text: string, turn: LineTurn, epoch: number) => {
+  const startWords = (text: string, turn: LineTurn, epoch: number, tag: Record<string, string | number>, onReady: () => void) => {
     const live = () => epoch === epochRef.current && phaseRef.current === 'my-turn';
-    const w: typeof words.current = { heard: false, stop: () => {} };
+    const w: typeof words.current = { heard: false, stop: () => Promise.resolve() };
     words.current = w;
     w.stop = listenForLine(text, {
-      onTranscript: (t) => { if (!live()) return; if (t) w.heard = true; turn.transcript(t); spoken.set(t); },
-      onFail: () => turn.speechLost(),
-    });
+      onReady,
+      onTranscript: (t) => {
+        if (!live()) return;
+        if (t) w.heard = true;
+        turn.transcript(t);
+        spoken.set(followProgress(text, t, spoken.get()));
+      },
+      onFail: () => { turn.speechLost(); onReady(); },
+    }, 'default', tag);
   };
+  /** Resolves once the recognizer has fully ended. */
   const stopWords = () => {
-    words.current.stop();
-    words.current = { heard: false, stop: () => {} };
+    const stopping = words.current.stop();
+    words.current = { heard: false, stop: () => Promise.resolve() };
+    return stopping;
   };
 
   // Stop the mic and hand the clip to transcription without blocking the reply.
@@ -430,8 +485,10 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     // this device silences one of two concurrent mic captures, so the m4a
     // scoring needs is empty. Recognition steps aside for the rest of the run.
     if (words.current.heard && !turnRef.current.hadSignal) speechOkRef.current = false;
-    stopWords();
-    const rec = await stopRecording().catch(() => null);
+    diag('line.completed', { run: runIdRef.current, line: idx, heardWords: words.current.heard, hadSignal: turnRef.current.hadSignal });
+    // Both released before this resolves: the partner's audio and the next
+    // line's mic wait on it.
+    const [rec] = await Promise.all([stopRecording().catch(() => null), stopWords()]);
     setListening(false);
     level.setValue(0);
     const audio = rec && rec.bytes >= 3000 ? rec : null;
@@ -471,8 +528,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   // ── Controls ──
   const halt = async () => {
     epochRef.current += 1;
-    stopWords();
+    const released = stopWords();
     await stopPlayback();
+    await released;
     await pendingCapture.current;
     await stopRecording().catch(() => null);
     setListening(false);
@@ -870,7 +928,8 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
                 Up next · {next.speaker}{next.mine ? ' (You)' : ''} — “{next.text}”
               </Text>
             ) : null}
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 11, color: theme.muted, opacity: 0.6, marginTop: 8 }}>
+            {/* Long-press opens the audio diagnostics (for testers). */}
+            <Text onLongPress={() => setDiagOpen(true)} style={{ fontFamily: fonts.semibold, fontSize: 11, color: theme.muted, opacity: 0.6, marginTop: 8 }}>
               {step + 1} / {seq.length}
             </Text>
             {notice ? (
@@ -971,6 +1030,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           </View>
         </View>
       ) : null}
+      <DiagSheet open={diagOpen} onClose={() => setDiagOpen(false)} />
     </Screen>
   );
 }

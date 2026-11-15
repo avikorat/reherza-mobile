@@ -1,0 +1,150 @@
+// One runnable check for the Studio's take state machine and teleprompter
+// placement: `node dev/check-studio.ts`.
+import assert from 'node:assert/strict';
+import { initialTake, reduceTake, takeControls, type Take, type TakeEvent } from '../src/lib/takeMachine.ts';
+import { readClipStatus, stallVerdict } from '../src/lib/clipWatch.ts';
+import { base64Bytes, decodeBase64, encodeBase64, inspectAudio, parseWav } from '../src/lib/audioFormat.ts';
+import { cueText, parsePrompter, positionAfterDrag, prompterTop, PROMPTER_DEFAULTS } from '../src/lib/teleprompter.ts';
+
+const step = (t: Take, e: TakeEvent) => reduceTake(t, e) ?? t;
+
+// A whole take: count-in → partner → you → you → end.
+let t = initialTake();
+t = step(t, { type: 'COUNT_IN' });
+assert.equal(t.state, 'countdown');
+t = step(t, { type: 'ROLL', line: 0, mine: false });
+assert.deepEqual(t, { state: 'partner-line', line: 0 });
+t = step(t, { type: 'ADVANCE', from: 0, to: 1, mine: true });
+assert.deepEqual(t, { state: 'user-line', line: 1 });
+
+// Double tap on Next line with two of your lines in a row: the second tap
+// carries the line it was pressed on (1) and is rejected once line 2 is up.
+t = step(t, { type: 'ADVANCE', from: 1, to: 2, mine: true });
+assert.deepEqual(t, { state: 'user-line', line: 2 });
+assert.equal(reduceTake(t, { type: 'ADVANCE', from: 1, to: 2, mine: true }), null, 'double tap does not skip a line');
+assert.equal(reduceTake(t, { type: 'ADVANCE', from: 2, to: 4, mine: true }), null, 'never jumps over a line');
+
+// Pause keeps the line; resume replays it, never moves on; a second Resume is ignored.
+t = step(t, { type: 'PAUSE' });
+assert.deepEqual(t, { state: 'paused', line: 2 });
+assert.equal(reduceTake(t, { type: 'PAUSE' }), null);
+assert.equal(reduceTake(t, { type: 'ADVANCE', from: 2, to: 3, mine: false }), null, 'nothing advances while paused');
+t = step(t, { type: 'RESUME', mine: true });
+assert.deepEqual(t, { state: 'user-line', line: 2 });
+assert.equal(reduceTake(t, { type: 'RESUME', mine: true }), null, 'double tap on Resume does not replay');
+
+// A late "clip ended" for a line already left is ignored.
+assert.equal(reduceTake(t, { type: 'ADVANCE', from: 0, to: 1, mine: true }), null);
+
+// The end of the script finishes the take; the file then finalizes.
+t = step(t, { type: 'ADVANCE', from: 2, to: 3, mine: null });
+assert.equal(t.state, 'completing');
+assert.equal(reduceTake(t, { type: 'FINISH' }), null, 'stop twice is one stop');
+t = step(t, { type: 'FINALIZED' });
+assert.equal(t.state, 'completed');
+assert.equal(reduceTake(t, { type: 'FAIL' }), null, 'a finished take cannot fail afterwards');
+assert.equal(reduceTake(t, { type: 'RESET', line: 0 }), null);
+
+// Stop from paused; failure and reset.
+let p = step(step(step(initialTake(), { type: 'COUNT_IN' }), { type: 'ROLL', line: 0, mine: true }), { type: 'PAUSE' });
+assert.equal(step(p, { type: 'FINISH' }).state, 'completing');
+p = step(p, { type: 'FAIL' });
+assert.equal(p.state, 'error');
+assert.deepEqual(step(p, { type: 'RESET', line: 0 }), { state: 'ready', line: 0 });
+assert.equal(reduceTake(initialTake(), { type: 'ROLL', line: 0, mine: true }), null, 'no roll without a count-in');
+
+// Skip is only for a paused line (the partner's audio failed), once.
+{
+  const paused: Take = { state: 'paused', line: 4 };
+  assert.deepEqual(step(paused, { type: 'SKIP', from: 4, to: 5, mine: true }), { state: 'user-line', line: 5 });
+  assert.equal(reduceTake(paused, { type: 'SKIP', from: 3, to: 4, mine: true }), null, 'a stale skip is ignored');
+  assert.equal(reduceTake({ state: 'partner-line', line: 4 }, { type: 'SKIP', from: 4, to: 5, mine: true }), null, 'skip only from paused');
+  assert.equal(step(paused, { type: 'SKIP', from: 4, to: 5, mine: null }).state, 'completing');
+}
+
+// Controls per state.
+assert.deepEqual(takeControls('user-line'), { flip: true, pause: true, resume: false, stop: true, next: true });
+assert.deepEqual(takeControls('partner-line'), { flip: true, pause: true, resume: false, stop: true, next: false });
+assert.deepEqual(takeControls('paused'), { flip: true, pause: false, resume: true, stop: true, next: false });
+assert.deepEqual(takeControls('countdown'), { flip: false, pause: false, resume: false, stop: false, next: false });
+assert.deepEqual(takeControls('completing'), { flip: false, pause: false, resume: false, stop: false, next: false });
+
+// Teleprompter settings survive bad storage.
+assert.deepEqual(parsePrompter(null), PROMPTER_DEFAULTS);
+assert.deepEqual(parsePrompter('not json'), PROMPTER_DEFAULTS);
+const saved = parsePrompter(JSON.stringify({ textScale: 1.25, position: 0.2, opacity: 'high', context: 'none', compact: true, cueMode: 'cue', mirror: true, captions: false }));
+assert.deepEqual(saved, { textScale: 1.25, position: 0.2, opacity: 'high', context: 'none', compact: true, cueMode: 'cue', mirror: true, captions: false });
+const bad = parsePrompter(JSON.stringify({ textScale: 9, position: 7, opacity: 'neon', compact: 'yes' }));
+assert.equal(bad.textScale, 1);
+assert.equal(bad.position, 1, 'out-of-range position is clamped');
+assert.equal(bad.opacity, 'medium');
+assert.equal(bad.compact, false);
+
+// Placement stays inside the region on any screen.
+assert.equal(prompterTop(0, 600, 200), 0);
+assert.equal(prompterTop(1, 600, 200), 400, 'bottom sits on the controls, not under them');
+assert.equal(prompterTop(1, 300, 400), 0, 'a box taller than the region is pinned to the top');
+assert.equal(positionAfterDrag(400, -200, 600, 200), 0.5);
+assert.equal(positionAfterDrag(400, 900, 600, 200), 1, 'dragging past the controls stops at the bottom');
+assert.equal(positionAfterDrag(0, -50, 600, 200), 0, 'dragging past the status marks stops at the top');
+
+assert.equal(cueText('Get out of my house', 'cue'), 'Get …');
+assert.equal(cueText('Get out', 'hide'), '• • •');
+// Partner playback: only audio that was heard playing and then finished
+// counts as spoken; anything else is retried or reported, never skipped.
+assert.deepEqual(readClipStatus(false, false, { playing: false }), { kind: 'none' }, 'loading is not a failure yet');
+assert.deepEqual(readClipStatus(false, false, { playing: true }), { kind: 'started' });
+assert.deepEqual(readClipStatus(false, false, { error: 'decoder' }), { kind: 'end', end: 'retry' }, 'error before any sound → retry');
+assert.deepEqual(readClipStatus(false, false, { didJustFinish: true }), { kind: 'end', end: 'retry' }, '"finished" without sound is not spoken');
+assert.deepEqual(readClipStatus(true, false, { didJustFinish: true }), { kind: 'end', end: 'ended' });
+assert.deepEqual(readClipStatus(true, false, { error: 'x' }), { kind: 'end', end: 'error' });
+assert.deepEqual(readClipStatus(true, false, { playing: false }), { kind: 'arm-stall' }, 'paused after starting → decide shortly');
+assert.deepEqual(readClipStatus(true, true, { playing: false }), { kind: 'none' }, 'one pending verdict at a time');
+assert.deepEqual(readClipStatus(true, false, { playing: false, isBuffering: true }), { kind: 'none' }, 'buffering is not an interruption');
+assert.deepEqual(readClipStatus(true, true, { playing: true }), { kind: 'playing' }, 'resumed → clears the verdict');
+assert.equal(stallVerdict(false, true), 'resume', 'a brief focus grab gets one resume');
+assert.equal(stallVerdict(true, true), 'interrupted');
+assert.equal(stallVerdict(false, false), 'interrupted', 'app in the background → interrupted');
+// TTS payloads: real container from the bytes; a streaming WAV header repaired.
+{
+  const wav = (pcmBytes: number, riff: number, data: number, extra = Buffer.alloc(0)) => {
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0); h.writeUInt32LE(riff, 4); h.write('WAVE', 8);
+    h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+    h.writeUInt32LE(24000, 24); h.writeUInt32LE(48000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+    h.write('data', 36); h.writeUInt32LE(data, 40);
+    return Buffer.concat([h, Buffer.alloc(pcmBytes, 7), extra]);
+  };
+  // Base64 helpers agree with Node's.
+  const sample = Buffer.from([0, 1, 2, 250, 251, 252, 253]);
+  assert.equal(encodeBase64(new Uint8Array(sample)), sample.toString('base64'));
+  assert.deepEqual(Buffer.from(decodeBase64(sample.toString('base64'))), sample);
+
+  // A streaming encoder's placeholders (0xFFFFFFFF) on a 20 000-byte body.
+  const streamed = wav(20000, 0xffffffff, 0xffffffff).toString('base64');
+  const s1 = inspectAudio(streamed);
+  assert.equal(s1.container, 'wav');
+  assert.deepEqual([s1.wav!.sampleRate, s1.wav!.channels, s1.wav!.bitsPerSample, s1.wav!.format], [24000, 1, 16, 1]);
+  assert.ok(s1.fixedBase64, 'placeholder sizes are repaired');
+  const fixed = Buffer.from(s1.fixedBase64!, 'base64');
+  assert.equal(fixed.length, 20044, 'repair keeps every byte');
+  assert.equal(fixed.readUInt32LE(4), 20036);
+  assert.equal(fixed.readUInt32LE(40), 20000);
+  assert.deepEqual(fixed.subarray(44), Buffer.alloc(20000, 7), 'audio after the header is untouched');
+  assert.equal(base64Bytes(s1.fixedBase64!), 20044);
+
+  // Size 0 (header written before any audio) is repaired too.
+  assert.equal(Buffer.from(inspectAudio(wav(5000, 0, 0).toString('base64')).fixedBase64!, 'base64').readUInt32LE(40), 5000);
+  // A correct header is left alone, as is a data size smaller than the file (a LIST chunk after the data).
+  assert.equal(inspectAudio(wav(5000, 5036, 5000).toString('base64')).fixedBase64, undefined);
+  const tail = Buffer.concat([Buffer.from('LIST'), Buffer.from([4, 0, 0, 0]), Buffer.from('INFO')]);
+  assert.equal(inspectAudio(wav(5000, 5036 + 12, 5000, tail).toString('base64')).fixedBase64, undefined);
+  // An odd number of bytes for 16-bit audio: the size covers whole samples only.
+  assert.equal(Buffer.from(inspectAudio(wav(4999, 0, 0).toString('base64')).fixedBase64!, 'base64').readUInt32LE(40), 4998);
+  // The declared type doesn't decide the extension: the bytes do.
+  assert.equal(inspectAudio(Buffer.from('ID3\x04\x00rest-of-mp3').toString('base64')).container, 'mp3');
+  assert.equal(inspectAudio(Buffer.from([0xff, 0xfb, 0x90, 0x64, 1, 2]).toString('base64')).container, 'mp3');
+  assert.equal(inspectAudio(Buffer.from('OggS\x00\x02rest').toString('base64')).container, 'ogg');
+  assert.equal(parseWav(new Uint8Array(Buffer.from('not audio'))), null);
+}
+console.log('studio helpers ok');

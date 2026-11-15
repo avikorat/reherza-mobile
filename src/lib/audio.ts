@@ -9,6 +9,10 @@ import {
   type AudioRecorder,
 } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
+import { AppState } from 'react-native';
+import { diag, type DiagFields } from './diag';
+import { readClipStatus, stallVerdict } from './clipWatch';
+import { base64Bytes, inspectAudio } from './audioFormat';
 
 // ── Audio session ─────────────────────────────────────────────────────────
 // The mode is flipped per turn: playback for the partner's line, record for
@@ -52,19 +56,52 @@ export async function ensureMicPermission(): Promise<MicPermission> {
 }
 
 // ── Playback ──────────────────────────────────────────────────────────────
-const ext = (mime: string) => (mime.includes('wav') ? 'wav' : mime.includes('ogg') ? 'ogg' : 'mp3');
+/** A short stable key for a clip's content, so a changed line or voice gets a new file. */
+export const clipKey = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 
-/** Write a TTS payload to the cache once per key; returns the file uri. */
-export async function cacheClip(key: string, audioBase64: string, mimeType: string): Promise<string> {
-  const uri = `${FileSystem.cacheDirectory}rz-${key}.${ext(mimeType)}`;
-  const info = await FileSystem.getInfoAsync(uri);
-  if (!info.exists) {
-    await FileSystem.writeAsStringAsync(uri, audioBase64, { encoding: FileSystem.EncodingType.Base64 });
+// The extension tells the player what's inside (iOS goes by it). It comes
+// from the payload's own bytes; the declared MIME type is only the fallback,
+// defaulting to audio/mpeg as the web does.
+const extFromMime = (mime?: string) => {
+  const m = (mime || 'audio/mpeg').toLowerCase();
+  return m.includes('wav') ? 'wav' : m.includes('ogg') ? 'ogg' : m.includes('mp4') || m.includes('aac') || m.includes('m4a') ? 'm4a' : 'mp3';
+};
+
+/** Write a TTS payload to the cache; returns the file uri.
+ *  - The real format is read from the bytes (see audioFormat), logged next to
+ *    the declared type, and decides the extension.
+ *  - A WAV header with a streaming encoder's placeholder sizes — which the web
+ *    plays and native players don't — is repaired before writing.
+ *  - A file already there is reused only if it is this payload (same size): a
+ *    partial write from an interrupted run, or an older clip under the same
+ *    key, would otherwise be replayed silently forever. Empty audio is refused. */
+export async function cacheClip(key: string, audioBase64: string, mimeType?: string): Promise<string> {
+  // A data: URI or line breaks around the base64 would break native decoding.
+  const raw = (audioBase64 || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+  if (!raw) throw new Error('empty-audio');
+  const info = inspectAudio(raw);
+  diag('tts.audio', {
+    key, declared: mimeType ?? null, container: info.container, bytes: info.bytes,
+    rate: info.wav?.sampleRate, channels: info.wav?.channels, bits: info.wav?.bitsPerSample, wavFormat: info.wav?.format,
+    dataSize: info.wav?.dataSize, fixes: info.fixes.join(', ') || undefined,
+  });
+  const payload = info.fixedBase64 ?? raw;
+  const ext = info.container !== 'unknown' ? info.container : extFromMime(mimeType);
+  const uri = `${FileSystem.cacheDirectory}rz-${key}.${ext}`;
+  const fileInfo = await FileSystem.getInfoAsync(uri);
+  if (!fileInfo.exists || fileInfo.size !== base64Bytes(payload)) {
+    await FileSystem.writeAsStringAsync(uri, payload, { encoding: FileSystem.EncodingType.Base64 });
   }
   return uri;
 }
 
 let currentPlayer: AudioPlayer | null = null;
+let settleCurrent: ((end: ClipEnd) => void) | null = null;
+
+/** How a clip's playback ended. 'interrupted': it had started and the OS
+ *  stopped it (a call, an alarm, another app taking audio focus). 'error':
+ *  the player couldn't play the file at all. */
+export type ClipEnd = 'ended' | 'stopped' | 'interrupted' | 'error';
 
 // The partner's next line is loaded while the actor is still speaking (the
 // web's prepare()), so it starts the moment the turn ends instead of after a
@@ -77,25 +114,105 @@ export function preloadClip(uri: string): void {
   try { preloaded = { uri, player: createAudioPlayer({ uri }, { updateInterval: 100 }) }; } catch { preloaded = null; }
 }
 
-/** Play a cached clip. Resolves when playback ends, or immediately if stopped.
- *  `whileRecording` keeps the session in record mode — the Studio plays the
- *  partner while the camera records, and leaving record mode would cut its audio. */
-export async function playClip(uri: string, whileRecording = false): Promise<void> {
+// A clip that hasn't audibly started this long after play() is treated as
+// stuck (loading never finished, play refused, focus never granted) and is
+// retried on a fresh player; after the last attempt it ends as 'error'.
+const START_TIMEOUT_MS = 3000;
+const MAX_ATTEMPTS = 3;
+let playOp = 0;
+
+/**
+ * Play a cached clip. Resolves when playback ends, is stopped, is interrupted
+ * by the OS, or fails — never left pending. `onStart` fires once, when audio
+ * is actually playing (not when play() was merely called), so a screen can
+ * say "speaking" only then.
+ * `whileRecording` keeps the session in record mode — the Studio plays the
+ * partner while the camera records, and leaving record mode would cut its audio.
+ */
+export async function playClip(uri: string, whileRecording = false, onStart?: () => void, tag: DiagFields = {}): Promise<ClipEnd> {
   await stopPlayback();
+  const op = ++playOp;
+  diag('tts.play.requested', { op, ...tag });
   await setMode(whileRecording, whileRecording);
-  const warm = preloaded?.uri === uri ? preloaded.player : null;
+  if (op !== playOp) return 'stopped';
+  let started = false;
+  const startedOnce = () => { if (started) return; started = true; diag('tts.play.started', { op, ...tag }); onStart?.(); };
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const end = await playOnce(uri, attempt === 1, startedOnce, op, attempt, tag);
+    if (op !== playOp && end !== 'ended') return 'stopped';
+    if (end !== 'retry') {
+      diag(end === 'ended' ? 'tts.play.completed' : `tts.play.${end}`, { op, attempt, ...tag });
+      return end;
+    }
+    diag('tts.play.retry', { op, attempt, ...tag });
+  }
+  diag('tts.play.failed', { op, ...tag });
+  return 'error';
+}
+
+/** One attempt on one player. 'retry': it never started, or the player errored. */
+function playOnce(uri: string, allowWarm: boolean, onStart: () => void, op: number, attempt: number, tag: DiagFields): Promise<ClipEnd | 'retry'> {
+  const warm = allowWarm && preloaded?.uri === uri ? preloaded.player : null;
   if (warm) preloaded = null;
-  const player = warm ?? createAudioPlayer({ uri }, { updateInterval: 100 });
+  let player: AudioPlayer;
+  try {
+    player = warm ?? createAudioPlayer({ uri }, { updateInterval: 100 });
+  } catch (e) {
+    diag('tts.player.create_failed', { op, attempt, ...tag, message: e instanceof Error ? e.message : String(e) });
+    return Promise.resolve('retry');
+  }
   currentPlayer = player;
-  await new Promise<void>((resolve) => {
-    const sub = player.addListener('playbackStatusUpdate', (st) => {
-      if (!st.didJustFinish && !st.error) return;
+  return new Promise((resolve) => {
+    let seenPlaying = false;
+    let resumed = false;
+    let settled = false;
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    const done = (end: ClipEnd | 'retry') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(stall);
+      clearTimeout(startWatch);
       sub.remove();
       if (currentPlayer === player) currentPlayer = null;
-      player.remove();
-      resolve();
+      if (settleCurrent === settle) settleCurrent = null;
+      try { player.remove(); } catch {}
+      resolve(end);
+    };
+    const settle = (end: ClipEnd) => done(end);
+    settleCurrent = settle;
+    // Never started: a stuck player, not a slow one.
+    const startWatch = setTimeout(() => { if (!seenPlaying) { diag('tts.play.no_start', { op, attempt, ...tag }); done('retry'); } }, START_TIMEOUT_MS);
+    // Paused after it had started, and not buffering. A brief focus grab while
+    // the app is in front gets one resume; a real interruption (a call, the
+    // app leaving) stops it again and ends as 'interrupted'.
+    const verdict = () => {
+      stall = undefined;
+      if (stallVerdict(resumed, AppState.currentState === 'active') === 'resume') {
+        resumed = true;
+        diag('tts.play.focus_lost_resume', { op, attempt, ...tag });
+        try { player.play(); } catch {}
+        stall = setTimeout(() => done('interrupted'), 1500);
+        return;
+      }
+      done('interrupted');
+    };
+    const sub = player.addListener('playbackStatusUpdate', (st) => {
+      if (currentPlayer !== player) return;
+      const action = readClipStatus(seenPlaying, !!stall, st);
+      if (action.kind === 'end') {
+        if (st.error) diag('tts.player.error', { op, attempt, ...tag, message: String(st.error) });
+        done(action.end);
+      } else if (action.kind === 'started' || action.kind === 'playing') {
+        if (action.kind === 'started') { seenPlaying = true; clearTimeout(startWatch); onStart(); }
+        clearTimeout(stall);
+        stall = undefined;
+      } else if (action.kind === 'arm-stall') {
+        // A natural end can report "not playing" a moment before "finished",
+        // so the verdict waits briefly.
+        stall = setTimeout(verdict, 400);
+      }
     });
-    player.play();
+    try { player.play(); } catch { done('retry'); }
   });
 }
 
@@ -108,11 +225,15 @@ export async function playBase64(audioBase64: string, mimeType = 'audio/mpeg', o
 }
 
 export async function stopPlayback(): Promise<void> {
+  playOp += 1; // a request still preparing or retrying is cancelled too
   const p = currentPlayer;
+  const settle = settleCurrent;
   if (!p) return;
   currentPlayer = null;
+  settleCurrent = null;
   try { p.pause(); } catch {}
-  try { p.remove(); } catch {}
+  if (settle) settle('stopped');
+  else try { p.remove(); } catch {}
 }
 
 // ── Recording ─────────────────────────────────────────────────────────────

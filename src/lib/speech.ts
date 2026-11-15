@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { ExpoSpeechRecognitionModule, type ExpoSpeechRecognitionOptions } from 'expo-speech-recognition';
 import { volumeToDb } from './rehearsal';
+import { diag } from './diag';
 
 // Live speech recognition for word-by-word turn endpointing — the native
 // stand-in for the web's SpeechRecognition.
@@ -52,6 +53,7 @@ async function chooseEngine(): Promise<void> {
   } catch {
     engine = {};
   }
+  diag('stt.engine', { platform: Platform.OS, version: String(Platform.Version), onDevice: !!engine.requiresOnDeviceRecognition, service: engine.androidRecognitionServicePackage ?? 'default' });
 }
 
 /** Asks for speech recognition access (iOS shows its own prompt; Android only
@@ -82,11 +84,23 @@ export interface LineHandlers {
   onFail: () => void;
   /** The input level in dB, ~every 100 ms, when asked for. */
   onVolume?: (db: number) => void;
+  /** Once, when the recognizer is actually listening. */
+  onReady?: () => void;
 }
 
+/** A running line listener. `stop()` resolves once the recognizer has fully
+ *  ended, so the next user of the mic or the speaker can start safely. */
+export type StopListening = () => Promise<void>;
+
+// The previous session's teardown. A new session starts only after it: on
+// Android a recognizer started while the last one is still closing fails as
+// "busy", and the retry loses the actor's first words.
+let teardown: Promise<void> = Promise.resolve();
+const TEARDOWN_CAP_MS = 1200;
+
 /** Listen for one line. Returns a stop function (safe to call more than once). */
-export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' | 'videoRecording' = 'default'): () => void {
-  const { onTranscript, onFail, onVolume } = h;
+export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' | 'videoRecording' = 'default', tag: Record<string, string | number> = {}): StopListening {
+  const { onTranscript, onFail, onVolume, onReady } = h;
   const id = ++session;
   const live = () => id === session;
   // Continuous recognition is segmented on Android and on iOS 18+ (the library
@@ -101,13 +115,21 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
   // A previous session's abort can still deliver its 'end' after this one is
   // created, so 'end' only counts after this session's own 'start'.
   let started = false;
+  // A recognizer is running (begun, and its 'end' not yet seen).
+  let running = false;
+  let readyOnce = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const emit = () => {
     const t = `${committed} ${interim}`.trim();
     if (t !== last) { last = t; onTranscript(t); }
   };
   const subs = [
-    ExpoSpeechRecognitionModule.addListener('start', () => { if (live()) started = true; }),
+    ExpoSpeechRecognitionModule.addListener('start', () => {
+      if (!live()) return;
+      started = true;
+      diag('stt.ready', { ...tag, restarts });
+      if (!readyOnce) { readyOnce = true; onReady?.(); }
+    }),
     ExpoSpeechRecognitionModule.addListener('result', (e) => {
       if (!live()) return;
       const t = e.results[0]?.transcript?.trim() ?? '';
@@ -117,11 +139,13 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
       } else {
         interim = t;
       }
+      diag('stt.result', { ...tag, final: !!e.isFinal, words: `${committed} ${interim}`.trim().split(/\s+/).filter(Boolean).length });
       emit();
     }),
     ExpoSpeechRecognitionModule.addListener('volumechange', (e) => { if (live() && onVolume) onVolume(volumeToDb(e.value)); }),
     ExpoSpeechRecognitionModule.addListener('error', (e) => {
       if (!live() || e.error === 'aborted') return;
+      diag('stt.error', { ...tag, error: e.error, fatal: FATAL.has(e.error), started });
       if (FATAL.has(e.error)) fatal = true;
       // An error before 'start' means this attempt never ran; its 'end' won't count.
       if (!started) ended();
@@ -130,6 +154,7 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
   ];
   const ended = () => {
     started = false;
+    running = false;
     committed = `${committed} ${interim}`.trim();
     interim = '';
     if (fatal && engine.requiresOnDeviceRecognition) {
@@ -142,17 +167,32 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
       return;
     }
     restarts += 1;
+    diag('stt.restart', { ...tag, restarts });
     retry = setTimeout(() => { if (live()) begin(); }, 150);
   };
-  const stop = () => {
+  const stop: StopListening = () => {
     clearTimeout(retry);
     subs.forEach((s) => s.remove());
-    if (!live()) return;
+    if (!live()) return teardown;
     session += 1;
-    try { ExpoSpeechRecognitionModule.abort(); } catch {}
+    diag('stt.stop', { ...tag, running });
+    if (!running) return teardown;
+    running = false;
+    // Wait for this recognizer's 'end' (always its last event) before the
+    // next session or the partner's audio may use the mic or speaker.
+    teardown = new Promise<void>((resolve) => {
+      let sub: { remove: () => void } | null = null;
+      const finish = () => { clearTimeout(cap); sub?.remove(); resolve(); };
+      const cap = setTimeout(() => { diag('stt.teardown_timeout', tag); finish(); }, TEARDOWN_CAP_MS);
+      sub = ExpoSpeechRecognitionModule.addListener('end', finish);
+      try { ExpoSpeechRecognitionModule.abort(); } catch { finish(); }
+    });
+    return teardown;
   };
-  const fail = () => { stop(); onFail(); };
+  const fail = () => { diag('stt.failed', tag); void stop(); onFail(); };
   const begin = () => {
+    running = true;
+    diag('stt.start', { ...tag, restarts });
     try {
       ExpoSpeechRecognitionModule.start({
         lang: 'en-US',
@@ -170,6 +210,7 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
       fail();
     }
   };
-  begin();
+  // Start only once the previous session has fully closed.
+  void teardown.then(() => { if (live()) begin(); });
   return stop;
 }

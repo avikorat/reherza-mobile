@@ -1,32 +1,36 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Modal, ScrollView, Animated, useWindowDimensions, AppState, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Modal, ScrollView, Animated, useWindowDimensions, AppState, Platform, Pressable } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useToast } from '../components/Toast';
 import { Projects, Tts, Voices, playableLines } from '../api';
-import { cacheClip, leaveRehearsalAudioMode, playClip, preloadClip, startRecording, stopPlayback, stopRecording } from '../lib/audio';
-import { buildPrepLines, estimateDuration, expectedMs, LineTurn, newLevelGate, STUDIO_PATIENT_MS } from '../lib/rehearsal';
+import { cacheClip, clipKey, leaveRehearsalAudioMode, playClip, preloadClip, startRecording, stopPlayback, stopRecording } from '../lib/audio';
+import { buildPrepLines, estimateDuration, expectedMs, followProgress, LineTurn, newLevelGate, STUDIO_PATIENT_MS } from '../lib/rehearsal';
+import { diag, newRunId } from '../lib/diag';
 import { ensureSpeechPermission, listenForLine } from '../lib/speech';
-import SpokenLine, { createSpokenStore } from '../components/SpokenLine';
+import { createSpokenStore } from '../components/SpokenLine';
+import Teleprompter from '../components/Teleprompter';
+import DiagSheet from '../components/DiagSheet';
+import { initialTake, reduceTake, takeControls, type Take, type TakeEvent } from '../lib/takeMachine';
+import { PROMPTER_DEFAULTS, parsePrompter, type PrompterSettings } from '../lib/teleprompter';
 import { explainPermission, openSettingsForPermission } from '../lib/permissions';
 import { useReduceMotion } from '../lib/motion';
-import { fonts, radii, palette, stageSurfaces, RED_DOT, PRESS_OPACITY, controlChip, controlPill } from '../theme';
+import { fonts, radii, palette, stageSurfaces, RED_DOT, PRESS_OPACITY, controlChip } from '../theme';
 import type { PlayableLine, Project, RootStackParamList } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Studio'>;
 
 const DEFAULT_VOICE = 'EXAVITQu4vr4xnSDxMaL';
-type Phase = 'idle' | 'ai-speaking' | 'user-turn' | 'paused' | 'done';
 type Stage = null | 'checking' | 'camera' | 'voices';
-type CueMode = 'full' | 'cue' | 'hide';
+const PROMPTER_KEY = 'reherza.studio.teleprompter.v1';
 
-const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const fmt = (ms: number) => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+const fmt = (ms: number) => { const s = Math.floor(Math.max(0, ms) / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
 // The web's Studio in self-tape mode: credits check → camera → the partner's
 // lines are generated up front → count-in → the camera records while the AI
@@ -35,6 +39,10 @@ const fmt = (ms: number) => { const s = Math.floor(ms / 1000); return `${String(
 // iOS) and moves on once you've said it through and paused. Without
 // recognition, a metered mic ends the turn on trailing silence; with no mic at
 // all, the line is timed. "Next line" stays as a manual override.
+//
+// The take is an explicit state machine (lib/takeMachine): every change of
+// line, pause, resume and stop goes through it, so a double tap, a late
+// playback callback or a stale timer can't skip, repeat or reorder a line.
 //
 // Opening Reading aids pauses the scene AND the recording, as the web does;
 // closing them leaves a Resume button, so nothing moves until the actor is
@@ -66,33 +74,51 @@ export default function StudioScreen({ navigation, route }: Props) {
   const [stage, setStage] = useState<Stage>('checking');
   const [prep, setPrep] = useState<{ done: number; total: number } | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [step, setStep] = useState(0);
-  const [phase, setPhase] = useState<Phase>('idle');
   const [recording, setRecordingState] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  // Reading aids — they change how the script looks, never the recording.
+  const [recPausedState, setRecPausedState] = useState(false);
+  // Teleprompter settings: how the script looks, never the recording. Saved
+  // across sessions.
   const [aidsOpen, setAidsOpen] = useState(false);
-  const [textScale, setTextScale] = useState(1);
-  const [eyeline, setEyeline] = useState(0.42);
-  const [cueMode, setCueMode] = useState<CueMode>('full');
-  const [mirror, setMirror] = useState(false);
-  const [captions, setCaptions] = useState(true);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [ps, setPs] = useState<PrompterSettings>(PROMPTER_DEFAULTS);
   // What recognition has heard of your current line, for the word-by-word highlight.
   const spoken = useRef(createSpokenStore()).current;
 
+  // ── The take ──
+  const takeRef = useRef<Take>(initialTake());
+  const [take, setTake] = useState<Take>(initialTake());
+  /** Apply an event; false when it isn't allowed from the current state. */
+  const send = (e: TakeEvent): boolean => {
+    const next = reduceTake(takeRef.current, e);
+    if (!next) { diag('take.rejected', { run: runId.current, event: e.type, state: takeRef.current.state, line: takeRef.current.line }); return false; }
+    diag('take.state', { run: runId.current, event: e.type, from: takeRef.current.state, to: next.state, line: next.line });
+    takeRef.current = next;
+    setTake(next);
+    return true;
+  };
+
   const clips = useRef<Map<number, string>>(new Map());
-  const phaseRef = useRef<Phase>('idle');
-  const stepRef = useRef(0);
   const linesRef = useRef<PlayableLine[]>([]);
   const skipped = useRef<number[]>([]);
   const startedAt = useRef(0);
   const discard = useRef(false);
   const alive = useRef(true);
-  const setPh = (p: Phase) => { phaseRef.current = p; setPhase(p); };
   const recordingRef = useRef(false);
   const setRecording = (r: boolean) => { recordingRef.current = r; setRecordingState(r); };
   // Bumped per recording: a take ended by a flip resolves late and is ignored.
   const recToken = useRef(0);
+  // Bumped per partner playback: only the latest clip (or mock timer) may
+  // move the scene on — one replayed after Resume supersedes the paused one.
+  const partnerToken = useRef(0);
+  // What the active line is actually doing, for the status pill: a partner
+  // line is "preparing" until sound plays; yours until a mic source is live.
+  const [activity, setActivity] = useState<null | 'preparing' | 'playing' | 'listening' | 'speaking'>(null);
+  // The partner's clip didn't play after retries: the line is held with
+  // Try again (Resume) and Skip (Next line).
+  const [partnerError, setPartnerErrorState] = useState(false);
+  const partnerErrorRef = useRef(false);
+  const setPartnerError = (v: boolean) => { partnerErrorRef.current = v; setPartnerErrorState(v); };
+  const runId = useRef(newRunId());
   // Paused time is cut from the take's clock so the timer matches the video.
   const recPaused = useRef(false);
   const pausedAt = useRef(0);
@@ -103,6 +129,18 @@ export default function StudioScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
 
   const granted = !!(camPerm?.granted && micPerm?.granted);
+
+  // ── Teleprompter settings, persisted ──
+  useEffect(() => {
+    AsyncStorage.getItem(PROMPTER_KEY).then((raw) => { if (alive.current) setPs(parsePrompter(raw)); }).catch(() => {});
+  }, []);
+  const updatePs = (patch: Partial<PrompterSettings>) => {
+    setPs((cur) => {
+      const next = { ...cur, ...patch };
+      AsyncStorage.setItem(PROMPTER_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
 
   const leave = useCallback((title: string, message: string) => {
     discard.current = true;
@@ -163,7 +201,7 @@ export default function StudioScreen({ navigation, route }: Props) {
                   action: [l.action, l.deliveryNote].filter((v) => v?.trim()).join('; ') || undefined,
                   emotion: l.emotion, intensity: l.intensity, audioTags: l.audioTags,
                 });
-                clips.current.set(s, res.mock ? `mock:${estimateDuration(l.text)}` : await cacheClip(`st-${hash(`${voiceOf(l.speaker)}|${l.text}`)}`, res.audioBase64, res.mimeType));
+                clips.current.set(s, res.mock ? `mock:${estimateDuration(l.text)}` : await cacheClip(`st-${clipKey(`${voiceOf(l.speaker)}|${l.text}`)}`, res.audioBase64, res.mimeType));
               } catch {
                 ok = false;
               } finally {
@@ -179,6 +217,10 @@ export default function StudioScreen({ navigation, route }: Props) {
             return;
           }
         }
+        // Mock audio plays nothing (the web says so too): tell the actor up
+        // front instead of leaving the partner silently mute.
+        const mocks = [...clips.current.values()].filter((c) => c.startsWith('mock:')).length;
+        if (mocks) toast({ title: 'Your scene partner is silent', description: 'The server sent placeholder audio instead of real voices (no voice key is set up on it), so those lines run as silent reads.', variant: 'destructive' });
         setPrep(null);
         setStage(null);
       } catch (e) {
@@ -187,6 +229,7 @@ export default function StudioScreen({ navigation, route }: Props) {
     })();
     return () => {
       alive.current = false;
+      partnerToken.current += 1;
       listenToken.current += 1;
       endListen.current();
       void stopPlayback();
@@ -213,6 +256,7 @@ export default function StudioScreen({ navigation, route }: Props) {
   const startedRef = useRef(false);
   useEffect(() => {
     if (stage !== null || !granted || !cameraReady || startedRef.current) return;
+    if (!send({ type: 'COUNT_IN' })) return;
     startedRef.current = true;
     void (async () => {
       // Speech access is asked before the count-in, never mid-take (iOS prompts once).
@@ -235,32 +279,41 @@ export default function StudioScreen({ navigation, route }: Props) {
       // ponytail: fixed lead-in; switch to a recording-started event if expo-camera adds one.
       await sleep(Platform.OS === 'android' ? 700 : 350);
       if (!alive.current || !recordingRef.current) return;
-      run(rollFrom.current);
+      const from = rollFrom.current;
+      if (send({ type: 'ROLL', line: from, mine: linesRef.current[from].mine })) enterLine(from);
     })();
   }, [stage, granted, cameraReady, roll]);
 
   const record = async () => {
-    if (!cameraRef.current) return;
+    if (!cameraRef.current || recordingRef.current) return; // never two recordings
     const token = ++recToken.current;
+    diag('recording.start', { run: runId.current, token });
     setRecording(true);
     startedAt.current = Date.now();
     pausedTotal.current = 0;
     recPaused.current = false;
-    setElapsed(0);
+    setRecPausedState(false);
     try {
       // H.264, as the web uploads: iOS would otherwise pick HEVC, which many
       // browsers can't play back.
       const video = await cameraRef.current.recordAsync({ maxDuration: 600, codec: 'avc1' });
       if (token !== recToken.current) return;
+      diag('recording.finalized', { run: runId.current, token, ok: !!video?.uri });
       setRecording(false);
       if (discard.current || !alive.current) return;
       if (!video?.uri) { takeFailed(); return; }
+      // Stopped by Stop, the end of the script, the 10-minute cap or the app
+      // going to the background: the camera has finalized what was recorded.
+      silenceScene();
+      if (takeRef.current.state !== 'completing') send({ type: 'FINISH' });
+      send({ type: 'FINALIZED' });
       if (skipped.current.length) {
         toast({ title: `${skipped.current.length} line${skipped.current.length === 1 ? '' : 's'} couldn't be voiced`, description: 'Your scene partner skipped them so the take could keep running.', variant: 'destructive' });
       }
       navigation.replace('TakeReview', { id: projectId, uri: video.uri, durationMs: Math.max(1000, takeMs()) });
-    } catch {
+    } catch (e) {
       if (token !== recToken.current) return;
+      diag('recording.failed', { run: runId.current, token, message: e instanceof Error ? e.message : String(e) });
       setRecording(false);
       if (!discard.current && alive.current) takeFailed();
     }
@@ -270,9 +323,8 @@ export default function StudioScreen({ navigation, route }: Props) {
   // started): stop the scene rather than play on to nothing, and offer a
   // fresh take on a freshly mounted camera.
   const takeFailed = () => {
-    stopListening();
-    void stopPlayback();
-    setPh('done');
+    silenceScene();
+    if (!send({ type: 'FAIL' })) return;
     Alert.alert('Recording stopped', 'Your camera stopped recording, so this take wasn’t saved.', [
       { text: 'Back to script', style: 'cancel', onPress: () => navigation.goBack() },
       { text: 'Try again', onPress: () => restartTake(0) },
@@ -284,7 +336,7 @@ export default function StudioScreen({ navigation, route }: Props) {
     skipped.current = [];
     rollFrom.current = from;
     startedRef.current = false;
-    setPh('idle');
+    send({ type: 'RESET', line: from });
     remountCamera(true);
     setRoll((n) => n + 1);
   };
@@ -305,117 +357,194 @@ export default function StudioScreen({ navigation, route }: Props) {
     return () => clearTimeout(id);
   }, [granted, cameraReady, camKey, camError]);
 
-  useEffect(() => {
-    if (!recording) return;
-    const id = setInterval(() => setElapsed(takeMs()), 250);
-    return () => clearInterval(id);
-  }, [recording]);
-
   // ── 5. The scene: the partner speaks, you speak, silence moves it on ──
   // Bumped whenever the user's turn ends, so a late result, sample or timer is ignored.
   const listenToken = useRef(0);
-  const endListen = useRef(() => {});
+  const endListen = useRef<() => Promise<unknown>>(() => Promise.resolve());
   // Word-by-word recognition, settled before the take rolls (Android 13+, iOS).
   const speechOk = useRef(false);
   // The room's noise floor, learned across the take.
   const gate = useRef(newLevelGate());
-  const stopListening = () => { listenToken.current += 1; endListen.current(); endListen.current = () => {}; spoken.set(''); };
+  /** Stop listening; resolves once the mic is released (recognizer ended, meter stopped). */
+  const stopListening = () => {
+    listenToken.current += 1;
+    const released = endListen.current();
+    endListen.current = () => Promise.resolve();
+    spoken.set(0);
+    return released;
+  };
+  /** Stop everything that moves the scene: partner audio, its timers, the
+   *  listener. Resolves once the mic is released. */
+  const silenceScene = () => { partnerToken.current += 1; void stopPlayback(); setActivity(null); return stopListening(); };
+
+  /** Move on from line `from`. Ignored unless `from` is the active, running line. */
+  const advance = (from: number, how: 'ADVANCE' | 'SKIP' = 'ADVANCE') => {
+    const ls = linesRef.current;
+    const to = from + 1;
+    if (!send({ type: how, from, to, mine: to < ls.length ? ls[to].mine : null })) return;
+    diag('line.completed', { run: runId.current, line: from, how });
+    if (to >= ls.length) { finishTake(); return; }
+    enterLine(to);
+  };
+
+  /** Start the active line: listen for yours, play the partner's. */
+  const enterLine = (s: number) => {
+    const released = silenceScene();
+    setPartnerError(false);
+    if (linesRef.current[s].mine) { void released.then(() => listen(s)); return; }
+    const token = partnerToken.current;
+    const tag = { run: runId.current, line: s };
+    const clip = clips.current.get(s);
+    if (!clip) { diag('tts.missing', tag); skipped.current.push(s); advance(s); return; }
+    if (clip.startsWith('mock:')) {
+      setActivity('playing');
+      setTimeout(() => { if (token === partnerToken.current) advance(s); }, Number(clip.slice(5)));
+      return;
+    }
+    // "Partner speaking" only once sound is actually playing.
+    setActivity('preparing');
+    // The partner speaks only after the previous turn's recognizer has fully
+    // let go of the mic: a recognizer still closing can take audio focus,
+    // and expo-audio pauses every player when focus is lost.
+    void released
+      .then(() => (token === partnerToken.current ? playClip(clip, true, () => { if (token === partnerToken.current) setActivity('playing'); }, tag) : 'stopped' as const))
+      .then((end) => {
+        if (token !== partnerToken.current) return;
+        if (end === 'ended') advance(s);
+        // A call or another app took the audio: hold this line, as Pause does.
+        else if (end === 'interrupted') pause();
+        // It never played after retries: never count it as spoken. Hold the
+        // line with Try again / Skip, instead of moving on in silence.
+        else if (end === 'error') { pause(); setPartnerError(true); }
+      });
+    const next = linesRef.current[s + 1];
+    if (next && !next.mine) { const c = clips.current.get(s + 1); if (c && !c.startsWith('mock:')) preloadClip(c); }
+  };
+
   // The web's self-tape endpointing: silence is read from the audio level and
   // recognition sets how much of it ends the line (see LineTurn).
   const listen = (s: number) => {
     const token = ++listenToken.current;
-    const live = () => token === listenToken.current && phaseRef.current === 'user-turn' && stepRef.current === s && alive.current;
-    spoken.set('');
-    const finish = () => { if (live()) run(s + 1); };
+    const live = () => token === listenToken.current && takeRef.current.state === 'user-line' && takeRef.current.line === s && alive.current;
+    if (!live()) return;
+    spoken.set(0);
+    const tag = { run: runId.current, line: s };
+    // "Listening" only once a mic source is actually live.
+    setActivity('preparing');
+    const finish = () => { if (live()) advance(s); };
     const text = linesRef.current[s].text;
     const expected = expectedMs(text);
     const next = clips.current.get(s + 1);
     if (next && !next.startsWith('mock:')) preloadClip(next);
     const turn = new LineTurn(text, expected, STUDIO_PATIENT_MS, gate);
-    let stopSpeech = () => {};
-    let stopMeter = () => {};
+    let stopSpeech: () => Promise<void> = () => Promise.resolve();
+    let stopMeter: () => Promise<unknown> = () => Promise.resolve();
     let metering = false;
     let gotVolume = false;
+    let heardSaid = false;
     let probe: ReturnType<typeof setTimeout> | undefined;
     // Stall guard: no sound and no new words for this long (the actor skipped
     // the line, or every level source is silenced) moves the scene on.
     // ponytail: fixed grace; tune per device if it cuts actors off.
     let lastActivity = Date.now();
     const stallMs = Math.max(5000, expected * 1.5 + 2000);
-    const stall = setInterval(() => { if (live() && Date.now() - lastActivity > stallMs) finish(); }, 250);
-    endListen.current = () => { clearInterval(stall); clearTimeout(probe); stopSpeech(); stopMeter(); };
+    const stall = setInterval(() => { if (live() && Date.now() - lastActivity > stallMs) { diag('stt.stall_advance', tag); finish(); } }, 250);
+    endListen.current = () => { clearInterval(stall); clearTimeout(probe); return Promise.all([stopSpeech(), stopMeter()]); };
+    const markListening = () => { if (live()) { lastActivity = Date.now(); setActivity((a) => (a === 'speaking' ? a : 'listening')); } };
 
     const onLevel = (db: number) => {
       if (!live()) return;
       const now = Date.now();
       const done = turn.level(db, now);
-      if (gate.current.speaking) lastActivity = now;
+      if (gate.current.speaking) {
+        lastActivity = now;
+        if (!heardSaid) { heardSaid = true; setActivity('speaking'); }
+      }
       if (done) finish();
     };
     // A metered recorder as the level source, when recognition can't give one.
     const meter = () => {
       if (metering) return;
       metering = true;
-      stopMeter = () => { void stopRecording().catch(() => null); };
+      diag('meter.start', tag);
+      stopMeter = () => stopRecording().catch(() => null);
       startRecording((sample) => onLevel(sample.db))
-        .then(() => { if (token !== listenToken.current) void stopRecording().catch(() => null); }, () => {});
+        .then(() => { if (token !== listenToken.current) void stopRecording().catch(() => null); else markListening(); }, () => diag('meter.failed', tag));
     };
     if (!speechOk.current) { meter(); return; }
 
     let failed = false;
     stopSpeech = listenForLine(text, {
-      onTranscript: (t) => { if (!live()) return; lastActivity = Date.now(); turn.transcript(t); spoken.set(t); },
+      onReady: markListening,
+      onTranscript: (t) => {
+        if (!live()) return;
+        lastActivity = Date.now();
+        turn.transcript(t);
+        spoken.set(followProgress(text, t, spoken.get()));
+      },
       onVolume: (db) => { gotVolume = true; onLevel(db); },
       onFail: () => { failed = true; if (!live()) return; turn.speechLost(); meter(); },
-    }, 'videoRecording');
+    }, 'videoRecording', tag);
     if (failed) return;
     // Some Android recognition services never report volume.
     probe = setTimeout(() => { if (live() && !gotVolume) meter(); }, 1500);
   };
 
-  const run = (s: number) => {
-    stopListening();
-    const ls = linesRef.current;
-    if (s >= ls.length) { setPh('done'); cameraRef.current?.stopRecording(); return; }
-    stepRef.current = s;
-    setStep(s);
-    if (ls[s].mine) { setPh('user-turn'); listen(s); return; }
-    setPh('ai-speaking');
-    const clip = clips.current.get(s);
-    const advance = () => { if (phaseRef.current !== 'paused' && stepRef.current === s && alive.current) run(s + 1); };
-    if (!clip) { skipped.current.push(s); advance(); return; }
-    if (clip.startsWith('mock:')) setTimeout(advance, Number(clip.slice(5)));
-    else void playClip(clip, true).then(advance);
+  // ── Controls ──
+  // Next line carries the line it was pressed on: a second tap that lands
+  // after the scene has moved is rejected by the machine, not applied twice.
+  // On a partner line whose audio failed, it skips that line on purpose.
+  const nextLine = (from: number) => {
+    if (takeRef.current.state === 'paused' && partnerErrorRef.current) { skipLine(from); return; }
+    advance(from);
   };
-
-  const nextLine = () => { if (phaseRef.current === 'user-turn') run(stepRef.current + 1); };
+  const unpauseRecording = () => {
+    if (!recPaused.current) return;
+    pausedTotal.current += Date.now() - pausedAt.current;
+    recPaused.current = false;
+    setRecPausedState(false);
+    cameraRef.current?.toggleRecordingAsync().catch(() => {});
+  };
+  const skipLine = (from: number) => {
+    if (takeRef.current.state !== 'paused' || takeRef.current.line !== from) return;
+    unpauseRecording();
+    advance(from, 'SKIP');
+  };
   // Pause stops the partner, holds the line, and pauses the recording itself
   // where the camera supports it (Android; iOS 18+).
   const pause = () => {
-    const ph = phaseRef.current;
-    if (ph === 'idle' || ph === 'done' || ph === 'paused') return;
-    void stopPlayback();
-    stopListening();
-    setPh('paused');
+    if (!send({ type: 'PAUSE' })) return;
+    void silenceScene();
     if (!recordingRef.current || recPaused.current) return;
     let canToggle = false;
     try { canToggle = !!cameraRef.current?.getSupportedFeatures().toggleRecordingAsyncAvailable; } catch {}
     if (!canToggle) return;
     recPaused.current = true;
     pausedAt.current = Date.now();
-    cameraRef.current?.toggleRecordingAsync().catch(() => { recPaused.current = false; });
+    setRecPausedState(true);
+    cameraRef.current?.toggleRecordingAsync().catch(() => { recPaused.current = false; setRecPausedState(false); });
   };
+  // Resume picks up the same line: the partner's is replayed (a retry after
+  // a failed clip), yours listened for again.
   const resume = () => {
-    if (recPaused.current) {
-      pausedTotal.current += Date.now() - pausedAt.current;
-      recPaused.current = false;
-      cameraRef.current?.toggleRecordingAsync().catch(() => {});
-    }
-    run(stepRef.current);
+    const s = takeRef.current.line;
+    if (!send({ type: 'RESUME', mine: linesRef.current[s].mine })) return;
+    unpauseRecording();
+    enterLine(s);
   };
-  // Leaving the app mid-take: the OS pauses the partner's audio (whose clip
-  // would then never finish) and stops the camera, so the scene pauses too.
-  // CameraX / AVFoundation finalize what was recorded, which opens in review.
+  // Stop finalizes the file; the review opens when the camera hands it over.
+  const finishTake = () => {
+    void silenceScene();
+    if (recPaused.current) { recPaused.current = false; setRecPausedState(false); }
+    diag('recording.stop_requested', { run: runId.current });
+    cameraRef.current?.stopRecording();
+  };
+  const stop = () => { if (send({ type: 'FINISH' })) finishTake(); };
+
+  // Leaving the app mid-take: the OS pauses the partner's audio and stops the
+  // camera, so the scene pauses too; CameraX / AVFoundation finalize what was
+  // recorded, which opens in review. The notification shade and Quick
+  // Settings don't background the app, so a take carries on through them.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (st) => { if (st === 'background') pause(); });
     return () => sub.remove();
@@ -427,7 +556,7 @@ export default function StudioScreen({ navigation, route }: Props) {
     // Android rebinds the camera and reports ready again; iOS switches the
     // device inside the running session and never re-fires onCameraReady.
     const toggle = () => { if (Platform.OS === 'android') setCameraReady(false); setFacing((f) => (f === 'front' ? 'back' : 'front')); };
-    if (countdown !== null) return; // the take is about to start recording
+    if (!takeControls(takeRef.current.state).flip) return;
     if (!recordingRef.current) { toggle(); return; }
     pause();
     Alert.alert('Flip camera?', 'Switching cameras ends this recording. A new take starts from this line after a short count-in.', [
@@ -435,12 +564,14 @@ export default function StudioScreen({ navigation, route }: Props) {
       {
         text: 'Flip & restart',
         onPress: () => {
+          const from = takeRef.current.line;
           recToken.current += 1;
           cameraRef.current?.stopRecording();
           setRecording(false);
           skipped.current = [];
-          rollFrom.current = stepRef.current;
+          rollFrom.current = from;
           startedRef.current = false;
+          send({ type: 'RESET', line: from });
           toggle();
           setRoll((n) => n + 1);
         },
@@ -454,10 +585,9 @@ export default function StudioScreen({ navigation, route }: Props) {
     e.preventDefault();
     Alert.alert('Stop this take?', 'This take is discarded.', [
       { text: 'Keep recording', style: 'cancel' },
-      { text: 'Discard', style: 'destructive', onPress: () => { discard.current = true; stopListening(); cameraRef.current?.stopRecording(); void stopPlayback(); navigation.dispatch(e.data.action); } },
+      { text: 'Discard', style: 'destructive', onPress: () => { discard.current = true; silenceScene(); cameraRef.current?.stopRecording(); navigation.dispatch(e.data.action); } },
     ]);
   }), [navigation]);
-  const stop = () => { void stopPlayback(); stopListening(); setPh('done'); cameraRef.current?.stopRecording(); };
   // Mid-take, the beforeRemove guard above asks first; unmounting stops the rest.
   const close = () => navigation.goBack();
 
@@ -483,11 +613,10 @@ export default function StudioScreen({ navigation, route }: Props) {
     );
   }
 
-  const current = lines[step];
-  const prev = lines[step - 1];
-  const nextL = lines[step + 1];
-  const yourText = (l: PlayableLine) =>
-    cueMode === 'full' ? l.text : cueMode === 'cue' ? `${l.text.split(/\s+/)[0] ?? ''} …` : '• • •';
+  const { state, line } = take;
+  const controls = takeControls(state);
+  const inScene = state === 'user-line' || state === 'partner-line' || state === 'paused';
+  const current = lines[line];
   const stageCopy: Record<Exclude<Stage, null>, [string, string]> = {
     checking: ['Checking your credits…', 'Making sure this scene can run before anything starts recording.'],
     camera: ['Turning on your camera…', 'If your phone asks for permission, choose Allow.'],
@@ -497,6 +626,15 @@ export default function StudioScreen({ navigation, route }: Props) {
   // start, a restart, an Android flip) the stage says so.
   const showStage: Exclude<Stage, null> | null =
     stage === 'camera' && prep ? 'voices' : stage ?? (granted && !cameraReady && !recording && countdown === null ? 'camera' : null);
+  // Says what is really happening: never "speaking" before sound plays, never
+  // "listening" before a mic source is live.
+  const status =
+    state === 'user-line'
+      ? { label: activity === 'speaking' ? 'Your line · hearing you' : activity === 'listening' ? 'Your line · listening' : 'Your line · get ready…', bg: palette.blue }
+    : state === 'partner-line' ? { label: activity === 'playing' ? 'Partner speaking' : 'Partner getting ready…', bg: 'rgba(8,145,178,0.85)' }
+    : state === 'paused' ? { label: partnerError ? 'Partner audio didn’t play' : 'Paused', bg: 'rgba(180,83,9,0.9)' }
+    : state === 'completing' ? { label: 'Saving take…', bg: 'rgba(255,255,255,0.18)' }
+    : null;
 
   return (
     <View style={styles.safe}>
@@ -523,33 +661,27 @@ export default function StudioScreen({ navigation, route }: Props) {
         <View style={styles.topRow}>
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={close} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back to script" style={styles.chip}>
             <Feather name="chevron-left" size={15} color={palette.white} />
-            <Text style={styles.chipText}>Back to script</Text>
+            <Text style={styles.chipText}>Back</Text>
           </TouchableOpacity>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {granted && !recording && countdown === null ? (
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={flip} accessibilityRole="button" accessibilityLabel="Flip camera" style={styles.chip}><Text style={styles.chipText}>⟲ Flip</Text></TouchableOpacity>
-            ) : null}
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={openAids} accessibilityRole="button" style={styles.chip}><Text style={styles.chipText}>⚙ Aids</Text></TouchableOpacity>
-          </View>
         </View>
 
         {/* The web's floating marks: a red REC pill and the scene status. */}
-        {countdown === null && (recording || (phase !== 'idle' && phase !== 'done')) ? (
-          <View style={styles.markRow} pointerEvents="none">
-            {phase !== 'idle' && phase !== 'done' ? (
-              <View style={[styles.mark, { backgroundColor: phase === 'user-turn' ? palette.blue : 'rgba(255,255,255,0.15)' }]}>
-                {phase === 'user-turn' ? <Pulse /> : null}
-                <Text style={styles.markText}>
-                  {phase === 'user-turn' ? 'Your line' : phase === 'ai-speaking' ? 'Partner speaking…' : 'Paused'}
-                  <Text style={{ opacity: 0.65, fontFamily: fonts.regular }}>  · {Math.min(step + 1, lines.length)}/{lines.length}</Text>
-                </Text>
+        {status || recording ? (
+          <View style={styles.markRow} pointerEvents="box-none">
+            {recording ? (
+              <View style={[styles.mark, { backgroundColor: 'rgba(220,38,38,0.92)' }]}>
+                {recPausedState || state === 'paused' ? <View style={styles.markDot} /> : <Pulse />}
+                <RecTimer getMs={takeMs} paused={recPausedState} />
               </View>
             ) : null}
-            {recording ? (
-              <View style={[styles.mark, { backgroundColor: 'rgba(220,38,38,0.9)' }]} accessibilityLabel={`Recording, ${fmt(elapsed)}`}>
-                {phase === 'paused' ? <View style={styles.markDot} /> : <Pulse />}
-                <Text style={styles.markText}>REC <Text style={{ fontFamily: fonts.regular }}>{fmt(elapsed)}</Text></Text>
-              </View>
+            {status ? (
+              // Long-press opens the audio diagnostics (for testers); a tap does nothing.
+              <Pressable onLongPress={() => setDiagOpen(true)} delayLongPress={800} style={[styles.mark, { backgroundColor: status.bg }]} accessibilityLiveRegion="polite">
+                <Text style={styles.markText}>
+                  {status.label}
+                  {lines.length ? <Text style={{ opacity: 0.7, fontFamily: fonts.regular }}>  ·  {Math.min(line + 1, lines.length)}/{lines.length}</Text> : null}
+                </Text>
+              </Pressable>
             ) : null}
           </View>
         ) : null}
@@ -571,65 +703,124 @@ export default function StudioScreen({ navigation, route }: Props) {
             {prep && prep.total ? <Text style={styles.stageBody}>Preparing voices… {prep.done} / {prep.total}</Text> : null}
           </View>
         ) : countdown !== null ? (
-          <View style={styles.center} pointerEvents="none"><Text style={styles.count}>{countdown}</Text></View>
-        ) : (
-          <View style={{ flex: 1, justifyContent: 'flex-start', paddingTop: `${Math.round(eyeline * 60)}%` }}>
-            {captions && current ? (
-              <View style={[styles.prompter, mirror && { transform: [{ scaleX: -1 }] }]}>
-                {prev ? <Text numberOfLines={1} style={[styles.dim, { fontSize: 13 * textScale }]}>{prev.speaker}: {prev.mine ? yourText(prev) : prev.text}</Text> : null}
-                <Text style={[styles.speaker, { color: current.mine ? palette.white : palette.cyanBright }]}>
-                  {current.mine ? `YOU · ${current.speaker}` : phase === 'ai-speaking' ? `${current.speaker} · Partner speaking…` : current.speaker}
-                </Text>
-                {current.mine && cueMode === 'full' ? (
-                  <SpokenLine text={current.text} store={spoken} heardColor={palette.green} style={[styles.line, { fontSize: 21 * textScale, lineHeight: 30 * textScale, color: palette.white }]} />
-                ) : (
-                  <Text style={[styles.line, { fontSize: 21 * textScale, lineHeight: 30 * textScale, color: current.mine ? palette.white : palette.cyanBright }]}>
-                    {current.mine ? yourText(current) : current.text}
-                  </Text>
-                )}
-                {nextL ? <Text numberOfLines={1} style={[styles.dim, { fontSize: 13 * textScale, marginTop: 8 }]}>{nextL.speaker}: {nextL.mine ? yourText(nextL) : nextL.text}</Text> : null}
-              </View>
-            ) : null}
+          <View style={styles.center} pointerEvents="none" accessibilityLiveRegion="assertive" accessibilityLabel={`Recording starts in ${countdown}`}>
+            <Text style={styles.countLabel}>Recording starts in</Text>
+            <Text style={styles.count}>{countdown}</Text>
           </View>
+        ) : partnerError ? (
+          <View style={styles.center} accessibilityLiveRegion="polite">
+            <Feather name="volume-x" size={30} color={palette.white} />
+            <Text style={styles.stageTitle}>Your partner’s line didn’t play</Text>
+            <Text style={styles.stageBody}>The audio couldn’t start on this device. Tap Try again to replay it, or Skip line to carry on without it.</Text>
+          </View>
+        ) : state === 'completing' ? (
+          <View style={styles.center} pointerEvents="none">
+            <ActivityIndicator color={palette.white} />
+            <Text style={styles.stageTitle}>Saving your take…</Text>
+          </View>
+        ) : inScene && ps.captions && current ? (
+          <Teleprompter
+            prev={lines[line - 1]}
+            current={current}
+            next={lines[line + 1]}
+            partnerSpeaking={state === 'partner-line' && activity === 'playing'}
+            settings={ps}
+            spoken={spoken}
+            onPosition={(position) => updatePs({ position })}
+          />
+        ) : (
+          <View style={{ flex: 1 }} pointerEvents="none" />
         )}
 
-        {!showStage && countdown === null && phase !== 'idle' && phase !== 'done' ? (
+        {/* One bar, same layout in every state: controls are disabled, never
+            swapped for unrelated ones. Stop sits in the middle; Pause and
+            Resume share a slot because they are one toggle. */}
+        {!showStage && !camError && state !== 'ready' && state !== 'completed' ? (
           <View style={styles.controls}>
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={flip} accessibilityRole="button" accessibilityLabel="Flip camera" style={styles.side}>
-              <Text style={styles.chipText}>⟲ Flip</Text>
-            </TouchableOpacity>
-            {phase === 'paused' ? (
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={resume} accessibilityRole="button" style={styles.primary}><Text style={styles.primaryText}>Resume</Text></TouchableOpacity>
-            ) : phase === 'user-turn' ? (
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={nextLine} accessibilityRole="button" style={styles.primary}><Text style={styles.primaryText}>Next line</Text></TouchableOpacity>
+            <Ctl icon="refresh-cw" label="Flip" onPress={flip} enabled={controls.flip} />
+            {controls.resume ? (
+              <Ctl icon={partnerError ? 'rotate-ccw' : 'play'} label={partnerError ? 'Try again' : 'Resume'} onPress={resume} enabled primary />
             ) : (
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={pause} accessibilityRole="button" style={styles.side}><Text style={styles.chipText}>⏸ Pause</Text></TouchableOpacity>
+              <Ctl icon="pause" label="Pause" onPress={pause} enabled={controls.pause} />
             )}
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={stop} accessibilityRole="button" accessibilityLabel="Finish take" style={styles.recOuter}>
-              <View style={styles.recInner} />
+            <TouchableOpacity
+              activeOpacity={PRESS_OPACITY}
+              onPress={stop}
+              disabled={!controls.stop}
+              accessibilityRole="button"
+              accessibilityLabel="Stop and save take"
+              accessibilityState={{ disabled: !controls.stop }}
+              style={[styles.recOuter, !controls.stop && styles.disabled]}
+            >
+              {state === 'completing' ? <ActivityIndicator color={palette.white} /> : <View style={styles.recInner} />}
             </TouchableOpacity>
+            <Ctl icon="skip-forward" label={partnerError ? 'Skip line' : 'Next line'} onPress={() => nextLine(line)} enabled={controls.next || (state === 'paused' && partnerError)} />
+            <Ctl icon="type" label="Script" onPress={openAids} enabled={state !== 'completing'} />
           </View>
         ) : null}
       </SafeAreaView>
 
+      <DiagSheet open={diagOpen} onClose={() => setDiagOpen(false)} />
       <Modal visible={aidsOpen} transparent animationType="slide" onRequestClose={closeAids} statusBarTranslucent navigationBarTranslucent>
-        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeAids} accessibilityLabel="Close reading aids" />
+        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeAids} accessibilityLabel="Close teleprompter settings" />
         <View style={styles.aids}>
-          {/* Bottom inset: the last aid must clear the gesture bar / 3-button nav. */}
+          {/* Bottom inset: the last setting must clear the gesture bar / 3-button nav. */}
           <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 20 + insets.bottom, gap: 16 }}>
             <View>
-              <Text style={styles.aidsTitle}>Reading aids</Text>
-              <Text style={styles.aidsHelp}>Tune the teleprompter to help you rehearse. They change how the script looks while you run the scene — they don't change your recording.</Text>
+              <Text style={styles.aidsTitle}>Teleprompter</Text>
+              <Text style={styles.aidsHelp}>How the script looks over your camera. Saved for next time — it never changes your recording. Drag the bar on the script to move it.</Text>
             </View>
-            <Aid label="Text size" help="How large the lines appear." options={[['0.85', 'S'], ['1', 'M'], ['1.25', 'L'], ['1.5', 'XL']]} value={String(textScale)} onPick={(v) => setTextScale(Number(v))} />
-            <Aid label="Eyeline" help="Where the active line sits, so your gaze stays near the lens." options={[['0.1', 'High'], ['0.42', 'Middle'], ['0.8', 'Low']]} value={String(eyeline)} onPick={(v) => setEyeline(Number(v))} />
-            <Aid label="Cue level" help="How much of your lines to show — full text, a first-word cue, or hidden to test memory." options={[['full', 'Full'], ['cue', 'Cue'], ['hide', 'Hide']]} value={cueMode} onPick={(v) => setCueMode(v as CueMode)} />
-            <Aid label="Mirror" help="Flips the text for teleprompter glass / reflector rigs." options={[['off', 'Off'], ['on', 'On']]} value={mirror ? 'on' : 'off'} onPick={(v) => setMirror(v === 'on')} />
-            <Aid label="Captions" help="Show or hide the script text over your camera. Off gives you a clean frame." options={[['on', 'On'], ['off', 'Off']]} value={captions ? 'on' : 'off'} onPick={(v) => setCaptions(v === 'on')} />
+            <Aid label="Position" help="Where the script sits. Bottom keeps it off your face." options={[['0', 'Top'], ['0.5', 'Middle'], ['1', 'Bottom']]} value={String(ps.position <= 0.25 ? 0 : ps.position >= 0.75 ? 1 : 0.5)} onPick={(v) => updatePs({ position: Number(v) })} />
+            <Aid label="Display" help="Compact shows only the current line, smaller, in a tighter box." options={[['standard', 'Standard'], ['compact', 'Compact']]} value={ps.compact ? 'compact' : 'standard'} onPick={(v) => updatePs({ compact: v === 'compact' })} />
+            <Aid label="Text size" help="How large the lines appear." options={[['0.85', 'S'], ['1', 'M'], ['1.25', 'L'], ['1.5', 'XL']]} value={String(ps.textScale)} onPick={(v) => updatePs({ textScale: Number(v) })} />
+            <Aid label="Background" help="How dark the box behind the script is." options={[['low', 'Light'], ['medium', 'Medium'], ['high', 'Dark']]} value={ps.opacity} onPick={(v) => updatePs({ opacity: v as PrompterSettings['opacity'] })} />
+            <Aid label="Context" help="Show the line before and the line after, faded, around the current one." options={[['both', 'Show'], ['none', 'Hide']]} value={ps.context} onPick={(v) => updatePs({ context: v as PrompterSettings['context'] })} />
+            <Aid label="Cue level" help="How much of your lines to show — full text, a first-word cue, or hidden to test memory." options={[['full', 'Full'], ['cue', 'Cue'], ['hide', 'Hide']]} value={ps.cueMode} onPick={(v) => updatePs({ cueMode: v as PrompterSettings['cueMode'] })} />
+            <Aid label="Mirror" help="Flips the text for teleprompter glass / reflector rigs." options={[['off', 'Off'], ['on', 'On']]} value={ps.mirror ? 'on' : 'off'} onPick={(v) => updatePs({ mirror: v === 'on' })} />
+            <Aid label="Script" help="Hide the script for a clean frame." options={[['on', 'Show'], ['off', 'Hide']]} value={ps.captions ? 'on' : 'off'} onPick={(v) => updatePs({ captions: v === 'on' })} />
+            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={closeAids} style={[styles.primary, { alignSelf: 'stretch' }]} accessibilityRole="button">
+              <Text style={styles.primaryText}>Done</Text>
+            </TouchableOpacity>
           </ScrollView>
         </View>
       </Modal>
     </View>
+  );
+}
+
+// The REC clock ticks on its own, so the camera screen doesn't re-render
+// four times a second for it.
+function RecTimer({ getMs, paused }: { getMs: () => number; paused: boolean }) {
+  const [ms, setMs] = useState(getMs());
+  useEffect(() => {
+    setMs(getMs());
+    if (paused) return;
+    const id = setInterval(() => setMs(getMs()), 250);
+    return () => clearInterval(id);
+  }, [paused]);
+  return (
+    <Text style={styles.markText} accessibilityLabel={`Recording, ${fmt(ms)}${paused ? ', paused' : ''}`}>
+      REC <Text style={{ fontFamily: fonts.regular }}>{fmt(ms)}</Text>{paused ? '  ❚❚' : ''}
+    </Text>
+  );
+}
+
+// A control in the bottom bar: icon over label, 56 pt tall, dimmed when not
+// available rather than swapped for a different control.
+function Ctl({ icon, label, onPress, enabled, primary }: { icon: React.ComponentProps<typeof Feather>['name']; label: string; onPress: () => void; enabled: boolean; primary?: boolean }) {
+  return (
+    <TouchableOpacity
+      activeOpacity={PRESS_OPACITY}
+      onPress={onPress}
+      disabled={!enabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !enabled }}
+      style={[styles.ctl, primary && styles.ctlPrimary, !enabled && styles.disabled]}
+    >
+      <Feather name={icon} size={19} color={palette.white} />
+      <Text style={styles.ctlText} numberOfLines={1}>{label}</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -683,7 +874,7 @@ function Aid({ label, help, options, value, onPick }: { label: string; help: str
     <View>
       <Text style={{ fontFamily: fonts.bold, fontSize: 13.5, color: palette.white }}>{label}</Text>
       <Text style={styles.aidsHelp}>{help}</Text>
-      <View style={{ flexDirection: 'row', gap: 6, marginTop: 8 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
         {options.map(([v, l]) => (
           <TouchableOpacity activeOpacity={PRESS_OPACITY} key={v} onPress={() => onPick(v)} accessibilityRole="button" accessibilityState={{ selected: v === value }} style={[styles.aidOpt, v === value && { backgroundColor: palette.blue, borderColor: palette.blue }]}>
             <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: palette.white }}>{l}</Text>
@@ -696,32 +887,33 @@ function Aid({ label, help, options, value, onPick }: { label: string; help: str
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: stageSurfaces.bg },
-  chrome: { ...StyleSheet.absoluteFill, justifyContent: 'space-between' },
+  chrome: { ...StyleSheet.absoluteFill },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, gap: 12 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, marginTop: 8 },
   chip: { ...controlChip, backgroundColor: 'rgba(0,0,0,0.45)' },
   chipText: { fontFamily: fonts.semibold, fontSize: 13, color: palette.white },
-  markRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginTop: 10, paddingHorizontal: 16 },
-  mark: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: radii.pill, paddingHorizontal: 13, paddingVertical: 6 },
+  markRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginTop: 10, marginBottom: 8, paddingHorizontal: 16 },
+  mark: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: radii.pill, paddingHorizontal: 12, paddingVertical: 5 },
   markText: { fontFamily: fonts.semibold, fontSize: 12.5, color: palette.white },
   floatingMark: { position: 'absolute', fontFamily: fonts.bold, color: 'rgba(255,255,255,0.55)', textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 0 } },
   markDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: palette.white },
   stageTitle: { fontFamily: fonts.heavy, fontSize: 20, color: palette.white, textAlign: 'center' },
   stageBody: { fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, color: stageSurfaces.onDarkMuted, textAlign: 'center' },
-  count: { fontFamily: fonts.heavy, fontSize: 120, color: 'rgba(255,255,255,0.9)', letterSpacing: -4 },
-  prompter: { marginHorizontal: 16, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: radii.card, padding: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  dim: { fontFamily: fonts.regular, color: 'rgba(255,255,255,0.5)' },
-  speaker: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1, marginTop: 8, marginBottom: 6 },
-  line: { fontFamily: fonts.semibold },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingBottom: 20 },
-  side: { ...controlPill, minWidth: 80, backgroundColor: 'rgba(0,0,0,0.45)' },
+  countLabel: { fontFamily: fonts.semibold, fontSize: 13, letterSpacing: 0.5, color: 'rgba(255,255,255,0.8)', textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 4 },
+  count: { fontFamily: fonts.heavy, fontSize: 88, color: 'rgba(255,255,255,0.92)', letterSpacing: -3, textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 8 },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 9, paddingTop: 10, paddingBottom: 12 },
+  // Flexible up to 72 pt, so five controls fit a 320 dp phone without clipping.
+  ctl: { flex: 1, maxWidth: 72, marginHorizontal: 3, minHeight: 56, borderRadius: radii.card, alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.45)' },
+  ctlPrimary: { backgroundColor: palette.blue },
+  ctlText: { fontFamily: fonts.semibold, fontSize: 11, color: palette.white },
+  disabled: { opacity: 0.35 },
   primary: { minHeight: 48, paddingHorizontal: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.blue, borderRadius: radii.pill },
   primaryText: { fontFamily: fonts.bold, fontSize: 15, color: palette.white },
-  recOuter: { width: 64, height: 64, borderRadius: 32, borderWidth: 4, borderColor: palette.white, alignItems: 'center', justifyContent: 'center' },
+  recOuter: { width: 68, height: 68, marginHorizontal: 6, borderRadius: 34, borderWidth: 4, borderColor: palette.white, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.25)' },
   recInner: { width: 26, height: 26, borderRadius: 6, backgroundColor: RED_DOT },
   permTitle: { fontFamily: fonts.heavy, fontSize: 20, color: palette.white, textAlign: 'center' },
   permText: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: stageSurfaces.onDarkMuted, textAlign: 'center' },
-  aids: { backgroundColor: stageSurfaces.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '75%' },
+  aids: { backgroundColor: stageSurfaces.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '80%' },
   aidsTitle: { fontFamily: fonts.heavy, fontSize: 18, color: palette.white },
   aidsHelp: { fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: stageSurfaces.onDarkMuted, marginTop: 3 },
   aidOpt: { ...controlChip, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },

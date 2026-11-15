@@ -119,7 +119,9 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
   const speak = async (voiceId: string, done: () => void) => {
     try {
       const res = await Tts.speak({ text: PREVIEW_LINE, voiceId });
-      if (res.mock) toast({ title: 'Using mock audio, add ELEVENLABS_API_KEY for real voices' });
+      // The server's mock clip is a malformed, empty WAV: there is nothing to
+      // play, so say so instead of feeding it to the player.
+      if (res.mock) { toast({ title: 'Using mock audio, add ELEVENLABS_API_KEY for real voices' }); done(); return; }
       await playBase64(res.audioBase64, res.mimeType, done);
     } catch {
       done();
