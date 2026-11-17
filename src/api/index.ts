@@ -1,6 +1,7 @@
 // Every backend call the app makes, grouped by feature.
 // See the API reference: all paths are relative to `${API_URL}` (…/api).
 import { api, ApiError } from './client';
+import { prepareVoices } from '../lib/prepareVoices';
 import { API_URL } from '../config';
 import type {
   CreditStatus,
@@ -201,7 +202,15 @@ export const Tts = {
   // means "call again with the same body".
   pregenerate: (body: PrepBatch) =>
     api<PregenerateResult>('/tts/pregenerate', { method: 'POST', body, timeout: 120000 }),
+  /** Wait until the server has the whole batch ready (see lib/prepareVoices). */
+  prepare: (body: PrepBatch, onProgress?: (p: { ready: number; total: number }) => void): Promise<PregenerateResult> =>
+    prepareVoices(() => Tts.pregenerate(body), {
+      wait: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
+      codeOf: (e) => (e instanceof ApiError ? (e.body as { code?: string } | null)?.code : undefined),
+      fail: (status, message, b) => new ApiError(status, message, b),
+    }, onProgress),
 };
+
 
 // ── Rehearsal sessions ─────────────────────────────────────────────────
 export interface SessionPatch {

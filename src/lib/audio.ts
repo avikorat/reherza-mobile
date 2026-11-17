@@ -9,7 +9,7 @@ import {
   type AudioRecorder,
 } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { diag, type DiagFields } from './diag';
 import { readClipStatus, stallVerdict } from './clipWatch';
 import { base64Bytes, inspectAudio } from './audioFormat';
@@ -133,7 +133,9 @@ export async function playClip(uri: string, whileRecording = false, onStart?: ()
   await stopPlayback();
   const op = ++playOp;
   diag('tts.play.requested', { op, ...tag });
-  await setMode(whileRecording, whileRecording);
+  // Forced only on iOS, where the camera and recognizer change the session
+  // behind the cache; on Android it would be a native round trip per line.
+  await setMode(whileRecording, whileRecording && Platform.OS === 'ios');
   if (op !== playOp) return 'stopped';
   let started = false;
   const startedOnce = () => { if (started) return; started = true; diag('tts.play.started', { op, ...tag }); onStart?.(); };

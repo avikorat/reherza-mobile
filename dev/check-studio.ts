@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { initialTake, reduceTake, takeControls, type Take, type TakeEvent } from '../src/lib/takeMachine.ts';
 import { readClipStatus, stallVerdict } from '../src/lib/clipWatch.ts';
 import { base64Bytes, decodeBase64, encodeBase64, inspectAudio, parseWav } from '../src/lib/audioFormat.ts';
+import { prepareVoices } from '../src/lib/prepareVoices.ts';
+import { applyResult, baselineOf, commitInterim, emptyTranscript, lineText } from '../src/lib/transcript.ts';
+import { leadingSilenceSeconds, levelWindow, rmsDb } from '../src/lib/pcm.ts';
 import { cueText, parsePrompter, positionAfterDrag, prompterTop, PROMPTER_DEFAULTS } from '../src/lib/teleprompter.ts';
 
 const step = (t: Take, e: TakeEvent) => reduceTake(t, e) ?? t;
@@ -146,5 +149,79 @@ assert.equal(stallVerdict(false, false), 'interrupted', 'app in the background â
   assert.equal(inspectAudio(Buffer.from([0xff, 0xfb, 0x90, 0x64, 1, 2]).toString('base64')).container, 'mp3');
   assert.equal(inspectAudio(Buffer.from('OggS\x00\x02rest').toString('base64')).container, 'ogg');
   assert.equal(parseWav(new Uint8Array(Buffer.from('not audio'))), null);
+}
+// Voice preparation (the web's loop): wait for the whole batch, then return.
+{
+  const waits: number[] = [];
+  const deps = {
+    wait: async (ms: number) => { waits.push(ms); },
+    codeOf: (e: unknown) => (e as { code?: string })?.code,
+    fail: (status: number, message: string) => Object.assign(new Error(message), { status }),
+  };
+  const server = (rounds: Array<object | Error>) => {
+    let i = 0;
+    return async () => { const r = rounds[Math.min(i++, rounds.length - 1)]; if (r instanceof Error) throw r; return r; };
+  };
+  const busy = Object.assign(new Error('busy'), { code: 'preparation_busy' });
+  const inProgress = (ready: number) => ({ ready: false, code: 'preparation_in_progress', total: 4, generated: ready, cached: 0 });
+
+  const ok = await prepareVoices(server([inProgress(1), inProgress(1), busy, inProgress(3), { ready: true, total: 4, generated: 4, cached: 0 }]), deps);
+  assert.equal(ok.ready, true, 'waits through in-progress and a busy round until ready');
+  assert.deepEqual(waits, [750, 4000], 'waits when progress stalls and when busy');
+
+  await assert.rejects(prepareVoices(server([busy]), deps), /busy/, 'busy on the first round is a real failure');
+  await assert.rejects(prepareVoices(server([inProgress(0), busy, busy, busy, busy]), deps), /busy/, 'at most three busy retries');
+  await assert.rejects(
+    prepareVoices(server([{ ready: false, code: 'insufficient_voice_allowance', error: 'Out of credits' }]), deps),
+    (e: Error & { status?: number }) => e.message === 'Out of credits' && e.status === 402,
+    "a credit refusal keeps the server's wording"
+  );
+  await assert.rejects(prepareVoices(server([inProgress(1)]), deps, undefined, 5), /longer than expected/, 'gives up after the round limit');
+}
+// One recognizer for the whole take, sliced per line.
+{
+  let t = emptyTranscript();
+  t = applyResult(t, 'where were you', false);         // the partner, still in progress
+  const b = baselineOf(t);                              // your line begins here
+  t = applyResult(t, 'where were you last night', true); // the partner's segment finishes late
+  assert.equal(lineText(t, b), 'last night', "a late partner tail can leak a word or two, but what came before the line can't");
+  const b2 = baselineOf(t);
+  assert.equal(lineText(t, b2), '');
+  t = applyResult(t, 'i was', false);
+  assert.equal(lineText(t, b2), 'i was', 'the actor is followed from the first partial');
+  t = applyResult(t, 'i was at home', true);
+  t = applyResult(t, 'all night', false);
+  assert.equal(lineText(t, b2), 'i was at home all night', 'segments join up');
+  // Words that run on into the segment in progress at the line's start still count.
+  let u = applyResult(emptyTranscript(), 'see you', false);
+  const b3 = baselineOf(u);
+  u = applyResult(u, 'see you tomorrow then', false);
+  assert.equal(lineText(u, b3), 'tomorrow then');
+  // A restart keeps what was in progress.
+  u = commitInterim(u);
+  u = applyResult(u, 'okay', false);
+  assert.equal(lineText(u, b3), 'tomorrow then okay');
+}
+// Raw-audio helpers (engine and cloud stream).
+{
+  const rate = 16000;
+  const clip = new Float32Array(rate); // 1 s
+  for (let i = 4800; i < rate; i++) clip[i] = 0.3 * Math.sin(i / 5); // sound from 300 ms
+  const lead = leadingSilenceSeconds(clip, rate);
+  assert.ok(Math.abs(lead - 0.28) < 0.005, 'skips the leading silence, keeping a 20 ms pad');
+  assert.equal(leadingSilenceSeconds(new Float32Array(rate), rate), 0, 'an all-quiet opening is not skipped');
+  const loud = new Float32Array(rate * 2); loud.fill(0); for (let i = rate * 1.5; i < loud.length; i++) loud[i] = 0.5;
+  assert.equal(leadingSilenceSeconds(loud, rate), 0, 'never skips more than a second');
+  assert.equal(leadingSilenceSeconds(new Float32Array([0.5, 0.5]), rate), 0, 'sound at once: nothing skipped');
+
+  assert.equal(rmsDb(new Float32Array(320)), -160, 'digital silence');
+  assert.equal(Math.round(rmsDb(new Float32Array(320).fill(1))), 0, 'full scale is 0 dBFS');
+  assert.equal(Math.round(rmsDb(new Float32Array(320).fill(0.1))), -20);
+
+  const levels: number[] = [];
+  const feed = levelWindow(50, (db) => levels.push(Math.round(db)));
+  for (let k = 0; k < 10; k++) feed(new Float32Array(320).fill(0.1), rate, k * 20); // ten 20 ms frames
+  assert.equal(levels.length, 3, '20 ms frames are grouped into ~50 ms readings (a reading per 3 frames)');
+  assert.equal(levels[0], -20);
 }
 console.log('studio helpers ok');

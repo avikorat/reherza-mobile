@@ -15,8 +15,8 @@ const COPY: Record<PermissionKind, { title: string; body: string; settingsTitle:
   microphone: {
     title: 'Allow microphone access',
     body:
-      'Reherza listens while you rehearse so it can tell when your line ends, check your words against the script, and score your delivery.\n\n' +
-      'Audio is captured only on your turn, while the scene is running. Nothing is recorded in the background.\n\n' +
+      'Reherza listens while you rehearse so it can follow your lines word by word, tell when your line ends, check your words against the script, and score your delivery.\n\n' +
+      'The mic is on only while a scene is running, and stops when you pause or leave. Only your own lines are recorded, and nothing is recorded in the background. Where your phone supports it, speech is recognised on the device itself.\n\n' +
       'Your lines are sent to Reherza and processed by OpenAI to transcribe and score them. They are not used to train AI models.',
     settingsTitle: 'Microphone is off for Reherza',
     settingsBody:

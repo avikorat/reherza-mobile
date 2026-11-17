@@ -1,7 +1,9 @@
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ExpoSpeechRecognitionModule, type ExpoSpeechRecognitionOptions } from 'expo-speech-recognition';
 import { volumeToDb } from './rehearsal';
 import { diag } from './diag';
+import { applyResult, baselineOf, commitInterim, emptyTranscript, lineText } from './transcript';
 
 // Live speech recognition for word-by-word turn endpointing — the native
 // stand-in for the web's SpeechRecognition.
@@ -29,8 +31,55 @@ export function speechSupported(): boolean {
 // On Android the phone's default service may be a vendor one (Samsung's)
 // that doesn't support continuous mode; Google's is named explicitly instead.
 const GOOGLE_ON_DEVICE = 'com.google.android.as';
+const MODEL_OFFERED_KEY = 'reherza.speech.offlineModelOffered.v1';
 const GOOGLE_SERVICES = ['com.google.android.tts', 'com.google.android.googlequicksearchbox'];
 let engine: Pick<ExpoSpeechRecognitionOptions, 'requiresOnDeviceRecognition' | 'androidRecognitionServicePackage'> = {};
+
+const hasEnglish = (locales: string[]) => locales.some((l) => /^en[-_]us$/i.test(l));
+
+/** Google's on-device English model is installed (Android 13+), so recognition
+ *  can run on the phone instead of over the network. */
+async function offlineModelInstalled(): Promise<boolean> {
+  if (!speechSupported() || Platform.OS !== 'android') return false;
+  if (!ExpoSpeechRecognitionModule.getSpeechRecognitionServices().includes(GOOGLE_ON_DEVICE)) return false;
+  const { installedLocales } = await ExpoSpeechRecognitionModule.getSupportedLocales({ androidRecognitionServicePackage: GOOGLE_ON_DEVICE });
+  return hasEnglish(installedLocales);
+}
+
+/**
+ * Get Google's on-device English model onto the phone, from app launch, so
+ * the word follower runs on the device before the first scene. Without it the
+ * phone falls back to Google's network recognizer, which is where the
+ * follower lagged.
+ * - Android 14+: a silent background download (Google's service may wait for
+ *   Wi-Fi). Asked again on each launch until the model is there — a no-op once
+ *   it is, or while a download is already queued.
+ * - Android 13: the platform only offers a one-tap system dialog. Shown once,
+ *   ever; if declined, the user can still add it in Settings.
+ * - Older Android, phones without Google's on-device service, iOS: nothing to do.
+ * Never throws; safe to call on every launch.
+ */
+export async function ensureOfflineSpeechModel(): Promise<void> {
+  try {
+    if (Platform.OS !== 'android' || !isAndroid13) return;
+    if (!ExpoSpeechRecognitionModule.getSpeechRecognitionServices().includes(GOOGLE_ON_DEVICE)) {
+      diag('stt.model', { status: 'no-on-device-service' });
+      return;
+    }
+    if (await offlineModelInstalled()) { diag('stt.model', { status: 'installed' }); return; }
+    if (Number(Platform.Version) >= 34) {
+      const r = await ExpoSpeechRecognitionModule.androidTriggerOfflineModelDownload({ locale: 'en-US' });
+      diag('stt.model', { status: r.status });
+      return;
+    }
+    if (await AsyncStorage.getItem(MODEL_OFFERED_KEY).catch(() => '1')) return;
+    await AsyncStorage.setItem(MODEL_OFFERED_KEY, '1').catch(() => {});
+    const r = await ExpoSpeechRecognitionModule.androidTriggerOfflineModelDownload({ locale: 'en-US' });
+    diag('stt.model', { status: r.status });
+  } catch (e) {
+    diag('stt.model', { status: 'failed', message: e instanceof Error ? e.message : String(e) });
+  }
+}
 
 async function chooseEngine(): Promise<void> {
   engine = {};
@@ -39,14 +88,10 @@ async function chooseEngine(): Promise<void> {
       if (ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) engine = { requiresOnDeviceRecognition: true };
       return;
     }
+    // The model is fetched from app launch (ensureOfflineSpeechModel); here it
+    // is only used if it's there — no prompt before a scene.
+    if (await offlineModelInstalled()) { engine = { requiresOnDeviceRecognition: true }; return; }
     const services = ExpoSpeechRecognitionModule.getSpeechRecognitionServices();
-    if (services.includes(GOOGLE_ON_DEVICE)) {
-      const { installedLocales } = await ExpoSpeechRecognitionModule.getSupportedLocales({ androidRecognitionServicePackage: GOOGLE_ON_DEVICE });
-      if (installedLocales.some((l) => /^en[-_]us$/i.test(l))) { engine = { requiresOnDeviceRecognition: true }; return; }
-      // Android 14+ fetches the model quietly (13 would show a dialog); a
-      // later run picks it up.
-      if (Number(Platform.Version) >= 34) ExpoSpeechRecognitionModule.androidTriggerOfflineModelDownload({ locale: 'en-US' }).catch(() => {});
-    }
     const google = GOOGLE_SERVICES.find((p) => services.includes(p));
     const current = ExpoSpeechRecognitionModule.getDefaultRecognitionService().packageName;
     if (google && !GOOGLE_SERVICES.includes(current)) engine = { androidRecognitionServicePackage: google };
@@ -213,4 +258,144 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
   // Start only once the previous session has fully closed.
   void teardown.then(() => { if (live()) begin(); });
   return stop;
+}
+
+// ── One session for a whole take (the web's self-tape) ──────────────────────
+// Starting a recognizer per line costs its warm-up (service bind, model start)
+// at the top of every line, so the follower trails the actor by about a
+// second; stopping it per line made the partner wait for the teardown. The
+// Studio's mic is recording for the whole take anyway, so — as the web does —
+// one session runs through it and each line reads only what was heard after
+// it began (lib/transcript).
+
+export interface SpeechSession {
+  /** Start following a line: transcripts from here on, and the input level. */
+  beginLine(h: Pick<LineHandlers, 'onTranscript' | 'onVolume' | 'onReady'>): void;
+  /** Stop following; the session keeps running, so nothing waits on this. */
+  endLine(): void;
+  /** True once the recognizer is listening (and not in a restart). */
+  readonly ready: boolean;
+  stop(): Promise<void>;
+}
+
+const SESSION_MAX_RESTARTS_PER_MIN = 20;
+
+export function startSpeechSession(opts: {
+  /** Words to bias toward: the actor's lines. */
+  vocabulary: string[];
+  iosMode: 'default' | 'videoRecording';
+  /** Recognition can't run any more (permission, service, language). */
+  onFatal: () => void;
+  tag?: Record<string, string | number>;
+}): SpeechSession {
+  const tag = opts.tag ?? {};
+  const id = ++session;
+  const live = () => id === session;
+  let t = emptyTranscript();
+  let base = baselineOf(t);
+  let line: Pick<LineHandlers, 'onTranscript' | 'onVolume' | 'onReady'> | null = null;
+  let last = '';
+  let ready = false;
+  let running = false;
+  let fatal = false;
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const restarts: number[] = [];
+  const emit = () => {
+    if (!line) return;
+    const text = lineText(t, base);
+    if (text !== last) { last = text; line.onTranscript(text); }
+  };
+  const subs = [
+    ExpoSpeechRecognitionModule.addListener('start', () => {
+      if (!live()) return;
+      ready = true;
+      diag('stt.ready', { ...tag, session: 'take' });
+      line?.onReady?.();
+    }),
+    ExpoSpeechRecognitionModule.addListener('result', (e) => {
+      if (!live()) return;
+      t = applyResult(t, e.results[0]?.transcript ?? '', !!e.isFinal);
+      if (line) diag('stt.result', { ...tag, final: !!e.isFinal, words: lineText(t, base).split(/\s+/).filter(Boolean).length });
+      emit();
+    }),
+    ExpoSpeechRecognitionModule.addListener('volumechange', (e) => { if (live() && line?.onVolume) line.onVolume(volumeToDb(e.value)); }),
+    ExpoSpeechRecognitionModule.addListener('error', (e) => {
+      if (!live() || e.error === 'aborted') return;
+      diag('stt.error', { ...tag, error: e.error, fatal: FATAL.has(e.error), session: 'take' });
+      if (FATAL.has(e.error)) fatal = true;
+      if (!running) ended();
+    }),
+    ExpoSpeechRecognitionModule.addListener('end', () => { if (live() && running) ended(); }),
+  ];
+  const ended = () => {
+    running = false;
+    ready = false;
+    t = commitInterim(t);
+    if (stopped) return;
+    if (fatal && engine.requiresOnDeviceRecognition) { engine = {}; fatal = false; }
+    const now = Date.now();
+    while (restarts.length && now - restarts[0] > 60000) restarts.shift();
+    if (fatal || restarts.length >= SESSION_MAX_RESTARTS_PER_MIN) {
+      diag('stt.failed', { ...tag, session: 'take' });
+      void stop();
+      opts.onFatal();
+      return;
+    }
+    restarts.push(now);
+    diag('stt.restart', { ...tag, session: 'take', restarts: restarts.length });
+    retry = setTimeout(() => { if (live() && !stopped) begin(); }, 150);
+  };
+  const begin = () => {
+    running = true;
+    diag('stt.start', { ...tag, session: 'take' });
+    try {
+      ExpoSpeechRecognitionModule.start({
+        lang: 'en-US',
+        interimResults: true,
+        continuous: true,
+        maxAlternatives: 1,
+        ...engine,
+        contextualStrings: [...new Set(opts.vocabulary.flatMap((l) => l.split(/\s+/)).map((w) => w.replace(/[^\p{L}\p{N}'’-]/gu, '')).filter((w) => w.length > 2))].slice(0, 100),
+        iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'duckOthers'], mode: opts.iosMode },
+        androidIntentOptions: { EXTRA_MASK_OFFENSIVE_WORDS: false },
+        volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
+      });
+    } catch {
+      fatal = true;
+      ended();
+    }
+  };
+  const stop = (): Promise<void> => {
+    if (stopped) return teardown;
+    stopped = true;
+    clearTimeout(retry);
+    subs.forEach((s) => s.remove());
+    line = null;
+    if (!live()) return teardown;
+    session += 1;
+    diag('stt.stop', { ...tag, session: 'take', running });
+    if (!running) return teardown;
+    running = false;
+    teardown = new Promise<void>((resolve) => {
+      let sub: { remove: () => void } | null = null;
+      const finish = () => { clearTimeout(cap); sub?.remove(); resolve(); };
+      const cap = setTimeout(finish, TEARDOWN_CAP_MS);
+      sub = ExpoSpeechRecognitionModule.addListener('end', finish);
+      try { ExpoSpeechRecognitionModule.abort(); } catch { finish(); }
+    });
+    return teardown;
+  };
+  void teardown.then(() => { if (live() && !stopped) begin(); });
+  return {
+    beginLine(h) {
+      base = baselineOf(t);
+      last = '';
+      line = h;
+      if (ready) h.onReady?.();
+    },
+    endLine() { line = null; },
+    get ready() { return ready; },
+    stop,
+  };
 }

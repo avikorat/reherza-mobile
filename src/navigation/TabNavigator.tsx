@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Platform, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Feather } from '@expo/vector-icons';
@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../ThemeContext';
 import { fonts } from '../theme';
 import type { TabParamList } from '../types';
+import { ensureOfflineSpeechModel } from '../lib/speech';
 
 import HomeScreen from '../screens/HomeScreen';
 import PlayhouseScreen from '../screens/PlayhouseScreen';
@@ -32,6 +33,9 @@ export default function TabNavigator() {
   // assuming one keeps the labels off the indicator on a notched iPhone and
   // avoids 24pt of dead space on a device that has none.
   const insets = useSafeAreaInsets();
+  // Signed in: start getting the on-device speech model onto Android phones
+  // now, so it's ready before the first rehearsal (see ensureOfflineSpeechModel).
+  useEffect(() => { void ensureOfflineSpeechModel(); }, []);
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({

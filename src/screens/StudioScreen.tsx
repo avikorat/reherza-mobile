@@ -8,11 +8,13 @@ import { CameraView, useCameraPermissions, useMicrophonePermissions, type Camera
 import { useKeepAwake } from 'expo-keep-awake';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useToast } from '../components/Toast';
-import { Projects, Tts, Voices, playableLines } from '../api';
-import { cacheClip, clipKey, leaveRehearsalAudioMode, playClip, preloadClip, startRecording, stopPlayback, stopRecording } from '../lib/audio';
+import { ApiError, Projects, Tts, Voices, playableLines } from '../api';
+import { cacheClip, clipKey } from '../lib/audio';
+import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback } from '../lib/engine';
+import { levelWindow } from '../lib/pcm';
 import { buildPrepLines, estimateDuration, expectedMs, followProgress, LineTurn, newLevelGate, STUDIO_PATIENT_MS } from '../lib/rehearsal';
 import { diag, newRunId } from '../lib/diag';
-import { ensureSpeechPermission, listenForLine } from '../lib/speech';
+import { ensureSpeechPermission, startSpeechSession, type SpeechSession } from '../lib/speech';
 import { createSpokenStore } from '../components/SpokenLine';
 import Teleprompter from '../components/Teleprompter';
 import DiagSheet from '../components/DiagSheet';
@@ -184,26 +186,68 @@ export default function StudioScreen({ navigation, route }: Props) {
         setStage('camera');
 
         // ── 3. Generate every partner line now, so the take never waits ──
+        // As on the web: first wait for the server to have the whole batch
+        // ready (Tts.prepare), then fetch each line — by then a cache hit.
         const aiSteps = ls.map((l, i) => (l.mine ? -1 : i)).filter((i) => i >= 0);
         if (aiSteps.length) {
-          await Tts.pregenerate({ profile: 'enhanced', sceneTitle: p.title, projectId, lines: prepLines }).catch(() => null);
-          let done = 0, cursor = 0, ok = true;
+          const run = runId.current;
           setPrep({ done: 0, total: aiSteps.length });
+          try {
+            const r = await Tts.prepare({ profile: 'enhanced', sceneTitle: p.title, projectId, lines: prepLines }, ({ ready, total }) => {
+              if (alive.current && total) setPrep({ done: Math.min(aiSteps.length, Math.round((ready / total) * aiSteps.length)), total: aiSteps.length });
+            });
+            diag('tts.prepare.ready', { run, total: r.total, generated: r.generated, cached: r.cached, withheld: r.withheld });
+            if (r.withheld) {
+              const n = r.withheld;
+              toast({ title: "Some lines won't be voiced", description: `${n} edited ${n === 1 ? 'line' : 'lines'} can't get a new voice while you're out of credits. ${n === 1 ? 'It' : 'They'}'ll play as a silent read.` });
+            }
+          } catch (e) {
+            if (!alive.current) return;
+            const body = e instanceof ApiError ? (e.body as { code?: string; error?: string } | null) : null;
+            diag('tts.prepare.failed', { run, status: e instanceof ApiError ? e.status : 0, code: body?.code });
+            const credits = (e instanceof ApiError && e.status === 402) || body?.code === 'insufficient_voice_allowance';
+            leave(
+              credits ? 'Not enough AI voice credits' : 'Your self-tape couldn’t start',
+              `${body?.error || (e instanceof Error && e.message) || 'Your scene partner’s voices couldn’t be prepared.'}\n\nYour self-tape didn’t start. Nothing was recorded${credits ? ' and no credits were used' : ''}.`
+            );
+            return;
+          }
+          if (!alive.current) return;
+
+          const fetchLine = async (s: number) => {
+            const l = ls[s], prev = ls[s - 1], next = ls[s + 1];
+            const res = await Tts.speak({
+              text: l.text, voiceId: voiceOf(l.speaker), profile: 'enhanced', speaker: l.speaker, sceneTitle: p.title, projectId,
+              contextBefore: prev ? `${prev.speaker}: ${prev.text}` : undefined,
+              contextAfter: next ? `${next.speaker}: ${next.text}` : undefined,
+              action: [l.action, l.deliveryNote].filter((v) => v?.trim()).join('; ') || undefined,
+              emotion: l.emotion, intensity: l.intensity, audioTags: l.audioTags,
+            });
+            return res.mock ? `mock:${estimateDuration(l.text)}` : await cacheClip(`st-${clipKey(`${voiceOf(l.speaker)}|${l.text}`)}`, res.audioBase64, res.mimeType);
+          };
+          let done = 0, cursor = 0;
+          let failure: { line: number; status: number; message: string } | null = null;
           const worker = async () => {
-            while (cursor < aiSteps.length && alive.current) {
+            while (cursor < aiSteps.length && alive.current && !failure) {
               const s = aiSteps[cursor++];
-              const l = ls[s], prev = ls[s - 1], next = ls[s + 1];
               try {
-                const res = await Tts.speak({
-                  text: l.text, voiceId: voiceOf(l.speaker), profile: 'enhanced', speaker: l.speaker, sceneTitle: p.title, projectId,
-                  contextBefore: prev ? `${prev.speaker}: ${prev.text}` : undefined,
-                  contextAfter: next ? `${next.speaker}: ${next.text}` : undefined,
-                  action: [l.action, l.deliveryNote].filter((v) => v?.trim()).join('; ') || undefined,
-                  emotion: l.emotion, intensity: l.intensity, audioTags: l.audioTags,
-                });
-                clips.current.set(s, res.mock ? `mock:${estimateDuration(l.text)}` : await cacheClip(`st-${clipKey(`${voiceOf(l.speaker)}|${l.text}`)}`, res.audioBase64, res.mimeType));
-              } catch {
-                ok = false;
+                // One retry for a transient failure (network, server busy).
+                clips.current.set(s, await fetchLine(s).catch(async (e) => {
+                  if (e instanceof ApiError && e.status === 402) throw e;
+                  diag('tts.fetch.retry', { run, line: s, status: e instanceof ApiError ? e.status : 0 });
+                  await sleep(1000);
+                  return fetchLine(s);
+                }));
+              } catch (e) {
+                if (e instanceof ApiError && e.status === 402) {
+                  // Over the limit for this line: a silent read, as on the web.
+                  clips.current.set(s, `mock:${estimateDuration(ls[s].text)}`);
+                } else {
+                  const status = e instanceof ApiError ? e.status : 0;
+                  const message = (e instanceof ApiError && (e.body as { error?: string } | null)?.error) || (e instanceof Error ? e.message : 'Unknown error');
+                  failure ??= { line: s, status, message };
+                  diag('tts.fetch.failed', { run, line: s, status });
+                }
               } finally {
                 done++;
                 if (alive.current) setPrep({ done, total: aiSteps.length });
@@ -212,8 +256,9 @@ export default function StudioScreen({ navigation, route }: Props) {
           };
           await Promise.all(Array.from({ length: Math.min(3, aiSteps.length) }, worker));
           if (!alive.current) return;
-          if (!ok) {
-            leave('Your self-tape couldn’t start', 'Some of your scene partner’s lines couldn’t be generated. Your self-tape didn’t start. Nothing was recorded.');
+          if (failure) {
+            const f = failure as { line: number; status: number; message: string };
+            leave('Your self-tape couldn’t start', `Your scene partner’s line ${f.line + 1} couldn’t be generated (${f.message}${f.status ? `, ${f.status}` : ''}). Your self-tape didn’t start. Nothing was recorded.`);
             return;
           }
         }
@@ -221,6 +266,12 @@ export default function StudioScreen({ navigation, route }: Props) {
         // front instead of leaving the partner silently mute.
         const mocks = [...clips.current.values()].filter((c) => c.startsWith('mock:')).length;
         if (mocks) toast({ title: 'Your scene partner is silent', description: 'The server sent placeholder audio instead of real voices (no voice key is set up on it), so those lines run as silent reads.', variant: 'destructive' });
+        // Speech access and the on-device engine are settled now, while the
+        // scene is being prepared: any system prompt (iOS speech permission,
+        // Android's offline-model download) comes here, never during the
+        // count-in or the take.
+        speechOk.current = await ensureSpeechPermission();
+        if (!alive.current) return;
         setPrep(null);
         setStage(null);
       } catch (e) {
@@ -232,8 +283,9 @@ export default function StudioScreen({ navigation, route }: Props) {
       partnerToken.current += 1;
       listenToken.current += 1;
       endListen.current();
-      void stopPlayback();
-      void leaveRehearsalAudioMode();
+      void endSession();
+      stopPlayback();
+      void closeEngine();
     };
   }, [projectId]);
 
@@ -259,8 +311,15 @@ export default function StudioScreen({ navigation, route }: Props) {
     if (!send({ type: 'COUNT_IN' })) return;
     startedRef.current = true;
     void (async () => {
-      // Speech access is asked before the count-in, never mid-take (iOS prompts once).
-      speechOk.current = await ensureSpeechPermission();
+      configureSession('selftape');
+      // The recognizer warms up during the count-in (its engine and permission
+      // were settled while the scene was prepared), so the first line is
+      // followed from its first word.
+      ensureSession();
+      // The first partner line is decoded before it's needed.
+      const first = linesRef.current[rollFrom.current];
+      const firstClip = first && !first.mine ? clips.current.get(rollFrom.current) : undefined;
+      if (firstClip && !firstClip.startsWith('mock:')) preloadClip(firstClip);
       // The count-in holds while Reading aids are open.
       const waitAids = async () => { while (aidsOpenRef.current && alive.current) await sleep(200); };
       for (let n = countdownSec; n > 0 && alive.current; n--) {
@@ -271,6 +330,7 @@ export default function StudioScreen({ navigation, route }: Props) {
       await waitAids();
       // A flip during the count-in rebinds the camera (Android): record on the new one.
       while (!cameraReadyRef.current && alive.current) await sleep(100);
+      diag('stt.mode', { run: runId.current, mode: speechOk.current ? 'device' : 'level-only' });
       setCountdown(null);
       if (!alive.current) return;
       void record();
@@ -324,6 +384,7 @@ export default function StudioScreen({ navigation, route }: Props) {
   // fresh take on a freshly mounted camera.
   const takeFailed = () => {
     silenceScene();
+    void endSession();
     if (!send({ type: 'FAIL' })) return;
     Alert.alert('Recording stopped', 'Your camera stopped recording, so this take wasn’t saved.', [
       { text: 'Back to script', style: 'cancel', onPress: () => navigation.goBack() },
@@ -332,6 +393,7 @@ export default function StudioScreen({ navigation, route }: Props) {
   };
   const restartTake = (from: number) => {
     recToken.current += 1;
+    void endSession();
     setRecording(false);
     skipped.current = [];
     rollFrom.current = from;
@@ -363,6 +425,22 @@ export default function StudioScreen({ navigation, route }: Props) {
   const endListen = useRef<() => Promise<unknown>>(() => Promise.resolve());
   // Word-by-word recognition, settled before the take rolls (Android 13+, iOS).
   const speechOk = useRef(false);
+  // One recognizer for the whole take (as the web's self-tape): no warm-up at
+  // the top of each line, nothing for the partner to wait on between lines.
+  const speechSession = useRef<SpeechSession | null>(null);
+  // The listening line's fallback, for when recognition can't run any more.
+  const onSpeechFatal = useRef<() => void>(() => {});
+  const ensureSession = () => {
+    if (!speechOk.current || speechSession.current) return speechSession.current;
+    speechSession.current = startSpeechSession({
+      vocabulary: linesRef.current.filter((l) => l.mine).map((l) => l.text),
+      iosMode: 'videoRecording',
+      tag: { run: runId.current },
+      onFatal: () => { speechSession.current = null; speechOk.current = false; onSpeechFatal.current(); },
+    });
+    return speechSession.current;
+  };
+  const endSession = () => { const ss = speechSession.current; speechSession.current = null; return ss ? ss.stop() : Promise.resolve(); };
   // The room's noise floor, learned across the take.
   const gate = useRef(newLevelGate());
   /** Stop listening; resolves once the mic is released (recognizer ended, meter stopped). */
@@ -375,7 +453,7 @@ export default function StudioScreen({ navigation, route }: Props) {
   };
   /** Stop everything that moves the scene: partner audio, its timers, the
    *  listener. Resolves once the mic is released. */
-  const silenceScene = () => { partnerToken.current += 1; void stopPlayback(); setActivity(null); return stopListening(); };
+  const silenceScene = () => { partnerToken.current += 1; stopPlayback(); setActivity(null); return stopListening(); };
 
   /** Move on from line `from`. Ignored unless `from` is the active, running line. */
   const advance = (from: number, how: 'ADVANCE' | 'SKIP' = 'ADVANCE') => {
@@ -406,8 +484,15 @@ export default function StudioScreen({ navigation, route }: Props) {
     // The partner speaks only after the previous turn's recognizer has fully
     // let go of the mic: a recognizer still closing can take audio focus,
     // and expo-audio pauses every player when focus is lost.
+    // Preload the next partner line only once this clip has claimed its own
+    // preloaded player: preloading earlier replaced it, so it played cold.
+    const preloadNext = () => {
+      const next = linesRef.current[s + 1];
+      const c = next && !next.mine ? clips.current.get(s + 1) : undefined;
+      if (c && !c.startsWith('mock:')) preloadClip(c);
+    };
     void released
-      .then(() => (token === partnerToken.current ? playClip(clip, true, () => { if (token === partnerToken.current) setActivity('playing'); }, tag) : 'stopped' as const))
+      .then(() => (token === partnerToken.current ? playClip(clip, () => { if (token === partnerToken.current) { setActivity('playing'); preloadNext(); } }, tag) : 'stopped' as const))
       .then((end) => {
         if (token !== partnerToken.current) return;
         if (end === 'ended') advance(s);
@@ -417,8 +502,6 @@ export default function StudioScreen({ navigation, route }: Props) {
         // line with Try again / Skip, instead of moving on in silence.
         else if (end === 'error') { pause(); setPartnerError(true); }
       });
-    const next = linesRef.current[s + 1];
-    if (next && !next.mine) { const c = clips.current.get(s + 1); if (c && !c.startsWith('mock:')) preloadClip(c); }
   };
 
   // The web's self-tape endpointing: silence is read from the audio level and
@@ -467,14 +550,18 @@ export default function StudioScreen({ navigation, route }: Props) {
       if (metering) return;
       metering = true;
       diag('meter.start', tag);
-      stopMeter = () => stopRecording().catch(() => null);
-      startRecording((sample) => onLevel(sample.db))
-        .then(() => { if (token !== listenToken.current) void stopRecording().catch(() => null); else markListening(); }, () => diag('meter.failed', tag));
+      const feed = levelWindow(50, (db) => onLevel(db));
+      const handle = startMic((frame, rate) => feed(frame, rate, Date.now()));
+      stopMeter = () => handle.then((h) => h.stop(), () => null);
+      handle.then(() => { if (token === listenToken.current) markListening(); }, () => diag('meter.failed', tag));
     };
+
     if (!speechOk.current) { meter(); return; }
 
-    let failed = false;
-    stopSpeech = listenForLine(text, {
+    const ss = ensureSession();
+    if (!ss) { meter(); return; }
+    onSpeechFatal.current = () => { if (!live()) return; turn.speechLost(); meter(); };
+    ss.beginLine({
       onReady: markListening,
       onTranscript: (t) => {
         if (!live()) return;
@@ -483,9 +570,8 @@ export default function StudioScreen({ navigation, route }: Props) {
         spoken.set(followProgress(text, t, spoken.get()));
       },
       onVolume: (db) => { gotVolume = true; onLevel(db); },
-      onFail: () => { failed = true; if (!live()) return; turn.speechLost(); meter(); },
-    }, 'videoRecording', tag);
-    if (failed) return;
+    });
+    stopSpeech = () => { ss.endLine(); onSpeechFatal.current = () => {}; return Promise.resolve(); };
     // Some Android recognition services never report volume.
     probe = setTimeout(() => { if (live() && !gotVolume) meter(); }, 1500);
   };
@@ -535,6 +621,7 @@ export default function StudioScreen({ navigation, route }: Props) {
   // Stop finalizes the file; the review opens when the camera hands it over.
   const finishTake = () => {
     void silenceScene();
+    void endSession();
     if (recPaused.current) { recPaused.current = false; setRecPausedState(false); }
     diag('recording.stop_requested', { run: runId.current });
     cameraRef.current?.stopRecording();
@@ -546,7 +633,9 @@ export default function StudioScreen({ navigation, route }: Props) {
   // recorded, which opens in review. The notification shade and Quick
   // Settings don't background the app, so a take carries on through them.
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (st) => { if (st === 'background') pause(); });
+    // The recognizer stops too (the OS cuts background mic access); the next
+    // line of yours starts a fresh one.
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'background') { pause(); void endSession(); } });
     return () => sub.remove();
   }, []);
   const openAids = () => { aidsOpenRef.current = true; setAidsOpen(true); pause(); };
@@ -566,6 +655,7 @@ export default function StudioScreen({ navigation, route }: Props) {
         onPress: () => {
           const from = takeRef.current.line;
           recToken.current += 1;
+          void endSession();
           cameraRef.current?.stopRecording();
           setRecording(false);
           skipped.current = [];

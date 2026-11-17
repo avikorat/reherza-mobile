@@ -17,16 +17,18 @@ import {
   type AnalyzeDeliveryBody, type PrepBatch,
 } from '../api';
 import {
-  cacheClip, clipKey, leaveRehearsalAudioMode, micPermission,
-  playClip, preloadClip, putFile, type ClipEnd, startRecording, stopPlayback, stopRecording, type MicPermission, type RecordedAudio,
+  cacheClip, clipKey, micPermission, putFile, type MicPermission, type RecordedAudio,
 } from '../lib/audio';
+import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback, type ClipEnd, type MicHandle } from '../lib/engine';
+import { levelWindow } from '../lib/pcm';
+import * as FileSystem from 'expo-file-system/legacy';
 import { askMicrophone, openSettingsForPermission } from '../lib/permissions';
 import { useReduceMotion } from '../lib/motion';
 import {
   buildSequence, clip, estimateDuration, expectedMs, findRedoStep, followProgress, LineTurn, newLevelGate, PATIENT_MS,
   sceneWindow, ttsContext,
 } from '../lib/rehearsal';
-import { ensureSpeechPermission, listenForLine } from '../lib/speech';
+import { ensureSpeechPermission, startSpeechSession, type SpeechSession } from '../lib/speech';
 import SpokenLine, { createSpokenStore } from '../components/SpokenLine';
 import DiagSheet from '../components/DiagSheet';
 import { diag, newRunId } from '../lib/diag';
@@ -132,6 +134,8 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   const gate = useRef(newLevelGate());
   const recordStartAt = useRef(0);
   const words = useRef<{ heard: boolean; stop: () => Promise<void> }>({ heard: false, stop: () => Promise.resolve() });
+  // The line's mic capture (engine).
+  const micHandle = useRef<MicHandle | null>(null);
   const runIdRef = useRef(newRunId());
   const linesRef = useRef<PlayableLine[]>([]);
   const seqRef = useRef<number[]>([]);
@@ -215,10 +219,12 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     return () => {
       aliveRef.current = false;
       epochRef.current += 1;
-      void stopPlayback();
+      stopPlayback();
       stopWords();
-      stopRecording().catch(() => null);
-      void leaveRehearsalAudioMode();
+      void endRunSpeech();
+      void micHandle.current?.stop();
+      micHandle.current = null;
+      void closeEngine();
     };
   }, [projectId]);
 
@@ -265,7 +271,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     // A refused mic doesn't block the scene: the run continues in manual mode
     // (Done Speaking only), exactly as the start card's notice promises.
     setMic(await askMicrophone());
+    configureSession('rehearsal');
     speechOkRef.current = micRef.current === 'granted' && (await ensureSpeechPermission());
+    diag('stt.mode', { run: runIdRef.current, mode: speechOkRef.current ? 'device' : 'level-only' });
 
     played.current.clear();
     captures.current.clear();
@@ -278,28 +286,16 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       setPrep({ done: 0, total: aiSteps.length });
       const batch = prepBatch(project, ls, sq);
       try {
-        // Pregenerate loops until the server says ready (~22 s per answer).
-        let busyRetries = 0;
-        for (let round = 0; round < 60; round++) {
-          let r;
-          try {
-            r = await Tts.pregenerate(batch);
-          } catch (e) {
-            if (e instanceof ApiError && e.status === 503 && busyRetries++ < 3) { await sleep(4000); continue; }
-            throw e;
-          }
-          if (!aliveRef.current) return;
-          setPrep({ done: Math.round(((r.generated + r.cached) / Math.max(1, r.total)) * aiSteps.length), total: aiSteps.length });
-          if (r.withheld) {
-            const n = r.withheld;
-            showToast({ title: "Some lines won't be voiced", description: `${n} edited ${n === 1 ? 'line' : 'lines'} can't get a new voice while you're out of credits. ${n === 1 ? 'It' : 'They'}'ll play as a silent read.` });
-          }
-          if (r.ready) break;
-          if (r.code !== 'preparation_in_progress') {
-            // Keep the server's reason: a credit refusal must read as one.
-            throw new ApiError(r.code === 'insufficient_voice_allowance' ? 402 : 502, r.error || 'AI voices could not be prepared. Please try again.', r);
-          }
-          if (r.generated + r.cached === 0) await sleep(750);
+        // The web's prepare loop (Tts.prepare): wait until the server has
+        // the whole batch, so the fetches below are all cache hits.
+        const r = await Tts.prepare(batch, ({ ready, total }) => {
+          if (aliveRef.current && total) setPrep({ done: Math.round((ready / total) * aiSteps.length), total: aiSteps.length });
+        });
+        if (!aliveRef.current) return;
+        diag('tts.prepare.ready', { run: runIdRef.current, total: r.total, generated: r.generated, cached: r.cached, withheld: r.withheld });
+        if (r.withheld) {
+          const n = r.withheld;
+          showToast({ title: "Some lines won't be voiced", description: `${n} edited ${n === 1 ? 'line' : 'lines'} can't get a new voice while you're out of credits. ${n === 1 ? 'It' : 'They'}'ll play as a silent read.` });
         }
         // Hydrate the local cache — all server-side hits now, 3 at a time.
         let done = 0;
@@ -342,6 +338,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       return;
     }
 
+    // The recognizer warms up during the count-in, so your first line is
+    // followed from its first word.
+    ensureRunSpeech();
     for (const n of [3, 2, 1]) {
       if (!aliveRef.current) return;
       setCountdown(n);
@@ -390,7 +389,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     let end: ClipEnd;
     if (ai.uri) {
       // Stays "loading" until sound is actually playing.
-      end = await playClip(ai.uri, false, () => { if (epoch === epochRef.current) setPhaseBoth('speaking'); }, tag);
+      end = await playClip(ai.uri, () => { if (epoch === epochRef.current) setPhaseBoth('speaking'); }, tag);
     } else {
       setPhaseBoth('speaking');
       await sleep(estimateDuration(line.text));
@@ -437,12 +436,19 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       startWords(text, turn, epoch, tag, () => { sttReady = true; ready(); });
       setTimeout(() => { sttReady = true; ready(); }, 2000);
     }
+    // One capture per line: its frames give the loudness (endpointing and the
+    // meter), and it writes the m4a scoring needs.
+    const feed = levelWindow(50, (db, now) => {
+      if (epoch !== epochRef.current || phaseRef.current !== 'my-turn') return;
+      level.setValue(Math.min(1, Math.max(0, (db + 60) / 60)));
+      if (turn.level(db, now)) void handleDone();
+    });
     try {
-      await startRecording((sample) => {
-        if (epoch !== epochRef.current || phaseRef.current !== 'my-turn') return;
-        level.setValue(Math.min(1, Math.max(0, (sample.db + 60) / 60)));
-        if (turn.level(sample.db, Date.now())) void handleDone();
-      });
+      micHandle.current = await startMic((frame, rate) => {
+        if (epoch !== epochRef.current) return;
+        feed(frame, rate, Date.now());
+      }, `line-${runIdRef.current}-${sq[s]}-${Date.now()}`);
+      if (epoch !== epochRef.current) { void micHandle.current.stop(); micHandle.current = null; return; }
       recordStartAt.current = Date.now();
       diag('mic.recording', tag);
       recReady = true;
@@ -456,20 +462,45 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   // Recognition only feeds the turn its words: how much of the line has been
   // said decides how much silence ends it, as on the web. The recorder's meter
   // stays the clock for silence either way.
+  // One on-device recognizer for the run, as in Self-Tape: no warm-up at the
+  // top of each of your lines. It starts with the count-in, runs while the
+  // scene runs (each line reads only what was heard after it began), and stops
+  // whenever the scene halts — pause, redo, back, restart, leaving the app,
+  // the end of the run — to start again on your next line.
+  const runSpeech = useRef<SpeechSession | null>(null);
+  const onRunSpeechFatal = useRef<() => void>(() => {});
+  const ensureRunSpeech = () => {
+    if (!speechOkRef.current || runSpeech.current) return runSpeech.current;
+    runSpeech.current = startSpeechSession({
+      vocabulary: linesRef.current.filter((l) => l.mine).map((l) => l.text),
+      iosMode: 'default',
+      tag: { run: runIdRef.current },
+      onFatal: () => { runSpeech.current = null; speechOkRef.current = false; onRunSpeechFatal.current(); },
+    });
+    return runSpeech.current;
+  };
+  const endRunSpeech = () => {
+    const ss = runSpeech.current;
+    runSpeech.current = null;
+    return ss ? ss.stop() : Promise.resolve();
+  };
+
   const startWords = (text: string, turn: LineTurn, epoch: number, tag: Record<string, string | number>, onReady: () => void) => {
     const live = () => epoch === epochRef.current && phaseRef.current === 'my-turn';
     const w: typeof words.current = { heard: false, stop: () => Promise.resolve() };
     words.current = w;
-    w.stop = listenForLine(text, {
-      onReady,
-      onTranscript: (t) => {
-        if (!live()) return;
-        if (t) w.heard = true;
-        turn.transcript(t);
-        spoken.set(followProgress(text, t, spoken.get()));
-      },
-      onFail: () => { turn.speechLost(); onReady(); },
-    }, 'default', tag);
+    const onTranscript = (t: string) => {
+      if (!live()) return;
+      if (t) w.heard = true;
+      turn.transcript(t);
+      spoken.set(followProgress(text, t, spoken.get()));
+    };
+    const ss = ensureRunSpeech();
+    if (!ss) { onReady(); return; }
+    diag('stt.line', tag);
+    onRunSpeechFatal.current = () => { if (live()) { turn.speechLost(); onReady(); } };
+    ss.beginLine({ onReady, onTranscript });
+    w.stop = () => { ss.endLine(); onRunSpeechFatal.current = () => {}; return Promise.resolve(); };
   };
   /** Resolves once the recognizer has fully ended. */
   const stopWords = () => {
@@ -484,14 +515,25 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     // Recognition heard words but the recorder delivered no signal at all:
     // this device silences one of two concurrent mic captures, so the m4a
     // scoring needs is empty. Recognition steps aside for the rest of the run.
-    if (words.current.heard && !turnRef.current.hadSignal) speechOkRef.current = false;
+    if (words.current.heard && !turnRef.current.hadSignal) { speechOkRef.current = false; void endRunSpeech(); }
     diag('line.completed', { run: runIdRef.current, line: idx, heardWords: words.current.heard, hadSignal: turnRef.current.hadSignal });
-    // Both released before this resolves: the partner's audio and the next
-    // line's mic wait on it.
-    const [rec] = await Promise.all([stopRecording().catch(() => null), stopWords()]);
+    // The recorder is released before this resolves (the partner's audio and
+    // the next line's mic wait on it). The recognizer gets at most 250 ms: the
+    // next recognizer waits for its full teardown on its own, and waiting the
+    // whole teardown here held the partner's line back by up to a second.
+    const mic = micHandle.current;
+    micHandle.current = null;
+    const [file] = await Promise.all([mic ? mic.stop().catch(() => null) : null, Promise.race([stopWords(), sleep(250)])]);
     setListening(false);
     level.setValue(0);
-    const audio = rec && rec.bytes >= 3000 ? rec : null;
+    let audio: RecordedAudio | null = null;
+    if (file && file.bytes >= 3000) {
+      try {
+        audio = { ...file, base64: await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 }), mimeType: 'audio/mp4' };
+      } catch (err) {
+        diag('mic.file_unreadable', { run: runIdRef.current, line: idx, message: err instanceof Error ? err.message : String(err) });
+      }
+    }
     captures.current.set(idx, {
       durationMs: e.firstSpeechAt != null && e.lastSpeechAt != null ? e.lastSpeechAt - e.firstSpeechAt : 0,
       longPauses: e.longPauses,
@@ -528,11 +570,13 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   // ── Controls ──
   const halt = async () => {
     epochRef.current += 1;
-    const released = stopWords();
-    await stopPlayback();
+    const released = Promise.all([stopWords(), endRunSpeech()]);
+    stopPlayback();
     await released;
     await pendingCapture.current;
-    await stopRecording().catch(() => null);
+    const mic = micHandle.current;
+    micHandle.current = null;
+    await mic?.stop().catch(() => null);
     setListening(false);
     level.setValue(0);
   };
@@ -1068,7 +1112,7 @@ function StartCard({ theme, title, chars, count, isFocus, ready, blocked, manual
         style={{ marginTop: 22, alignSelf: 'stretch' }}
       />
       <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginTop: 12 }}>
-        {manual ? 'tap Done Speaking after each line' : 'your partner speaks first · the mic listens on your turn'}
+        {manual ? 'tap Done Speaking after each line' : 'your partner speaks first · the mic listens while the scene runs'}
       </Text>
     </View>
   );
