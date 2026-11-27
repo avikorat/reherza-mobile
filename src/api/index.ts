@@ -2,6 +2,7 @@
 // See the API reference: all paths are relative to `${API_URL}` (…/api).
 import { api, ApiError } from './client';
 import { prepareVoices } from '../lib/prepareVoices';
+import { splitCue } from '../lib/rehearsal';
 import { API_URL } from '../config';
 import type {
   CreditStatus,
@@ -356,5 +357,9 @@ export function isMine(line: ParsedLine, project: Project | null | undefined): b
 export function playableLines(project: Project | null | undefined): PlayableLine[] {
   return (project?.parsedLines || [])
     .filter((l: ParsedLine) => (l.type ? l.type === 'dialogue' : true) && l.spoken !== false)
-    .map((l: ParsedLine) => ({ ...l, mine: isMine(l, project) }));
+    .map((l: ParsedLine) => {
+      const mine = isMine(l, project);
+      const cue = mine ? splitCue(l.text) : null;
+      return cue?.cueAfter ? { ...l, text: cue.text, mine, cueAfter: cue.cueAfter } : { ...l, mine };
+    });
 }

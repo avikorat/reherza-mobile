@@ -1,6 +1,6 @@
 // One runnable check for the rehearsal helpers: `node dev/check-rehearsal.ts`.
 import assert from 'node:assert/strict';
-import { buildSequence, feedEndpointer, feedLevel, findRedoStep, followProgress, lineCoverage, LineTurn, newEndpointer, newLevelGate, silenceWindowMs, tokens, volumeToDb, wordDiff, sceneWindow } from '../src/lib/rehearsal.ts';
+import { buildSequence, endingEvidence, feedEndpointer, feedLevel, findRedoStep, followProgress, hasBeat, interjection, wordsMatch, lineCoverage, lineGrammar, looksEnglish, LineTurn, newEndpointer, newLevelGate, silenceWindowMs, splitCue, tokens, volumeToDb, wordDiff, sceneWindow } from '../src/lib/rehearsal.ts';
 import type { PlayableLine } from '../src/types.ts';
 
 const L = (i: number, mine: boolean, text = 'one two three four'): PlayableLine =>
@@ -101,5 +101,152 @@ assert.equal(sceneWindow(lines, 2, -1), 'AI: one two three four\nME: one two thr
   assert.equal(followProgress(l, 'no no no i told you id be bach'), 10, 'a misheard last word still ends it');
   assert.equal(followProgress('Get back to the back room', 'back'), 2, 'a word that repeats later aligns to its first place');
   assert.equal(followProgress('Hello there', 'something else entirely'), 0, 'unrelated speech does not move it');
+}
+// Cue timing additions (docs/Speech Recognition and Cue Timing).
+assert.equal(silenceWindowMs(300, 800, 1000, { contentSignal: true, shortLine: 1 }), 500, 'one-word line, nothing recognized, a burst of speech → 500 ms');
+assert.equal(silenceWindowMs(300, 800, 2000, { contentSignal: true, shortLine: 2 }), 800, 'two-word line → 800 ms');
+assert.equal(silenceWindowMs(100, 800, 1000, { contentSignal: true, shortLine: 1 }), 10000, 'a click is not a burst of speech');
+assert.equal(silenceWindowMs(1500, 2880, 2000, { contentSignal: true, coverage: 0.75 }), 1500, 'weak completion: most of the line, Self-Tape waits 1.5 s, not 2');
+assert.equal(silenceWindowMs(1500, 2880, 1000, { contentSignal: true, coverage: 0.75 }), 1000, 'never slower than patience');
+assert.equal(silenceWindowMs(1500, 2880, 1000, { contentSignal: true, coverage: 0.5, beat: true }), 2500, 'a marked beat gets more room');
+assert.equal(silenceWindowMs(1500, 2880, 1000, { contentSignal: true, lineComplete: true, beat: true }), 500, 'but not once the line is said');
+
+assert.deepEqual(splitCue('But I thought [CUE] you'), { text: 'But I thought you', cueAfter: 3 });
+assert.deepEqual(splitCue('But I thought you—'), { text: 'But I thought you—', cueAfter: 0 }, 'a dash is not a cue');
+assert.deepEqual(splitCue('[cue] Wait'), { text: 'Wait', cueAfter: 0 });
+assert.equal(hasBeat({ action: '(beat)' }), true);
+assert.equal(hasBeat({ deliveryNote: 'a long pause, then' }), true);
+assert.equal(hasBeat({ action: 'beaten down' }), false);
+assert.equal(lineGrammar("I never said that."), JSON.stringify(['i never said that', 'i', 'never', 'said', 'that', '[unk]']));
+assert.equal(lineGrammar('No, no, no!'), JSON.stringify(['no no no', 'no', '[unk]']));
+assert.equal(lineGrammar('—'), null);
+{
+  // A [CUE] ends the turn as soon as the words before it are heard, with no silence.
+  const turn = new LineTurn('But I thought you', 1440, 1000, { current: newLevelGate() }, { cueAfter: 3 });
+  assert.equal(turn.transcript('but i'), false);
+  assert.equal(turn.transcript('but i thought'), true, 'cue reached');
+  assert.equal(turn.transcript('but i thought you'), false, 'only once');
+  assert.equal(turn.level(-20, 5000), false, 'and the level clock does not end it again');
+  const plain = new LineTurn('But I thought you', 1440, 1000, { current: newLevelGate() });
+  assert.equal(plain.transcript('but i thought you'), false, 'no marker: silence still ends it');
+}
+{
+  // With a VAD, it decides "speaking": loud noise isn't speech, quiet speech is.
+  const gate = { current: newLevelGate() };
+  const turn = new LineTurn('one two three', 1080, 1000, gate);
+  turn.level(-20, 100, 0.1);
+  assert.equal(gate.current.speaking, false, 'loud, but the VAD says no speech');
+  turn.level(-55, 200, 0.6);
+  assert.equal(gate.current.speaking, true, 'quiet, but speech');
+  turn.level(-55, 300, 0.4);
+  assert.equal(gate.current.speaking, true, 'holds down to 0.35');
+  turn.level(-55, 400, 0.3);
+  assert.equal(gate.current.speaking, false);
+}
+assert.equal(looksEnglish(["I never said that. You know it's true.", 'Get out of here!']), true);
+assert.equal(looksEnglish(["Je n'ai jamais dit ça.", 'Sors d’ici, maintenant !']), false);
+assert.equal(looksEnglish(['¿Dónde estabas anoche?', 'No lo sé, de verdad.']), false);
+{
+  // reachedEnd: true only once the line is said through to its LAST word, so
+  // Self-Tape can end a turn from recognition with no audio level.
+  const turn = new LineTurn('I never said that', 1440, 1000, { current: newLevelGate() });
+  turn.transcript('i never said');
+  assert.equal(turn.reachedEnd(), false, 'most of the line, but not the last word');
+  turn.transcript('i never said that');
+  assert.equal(turn.reachedEnd(), true, 'last word heard');
+  const partial = new LineTurn('one two three four five', 1800, 1000, { current: newLevelGate() });
+  partial.transcript('one two');
+  assert.equal(partial.reachedEnd(), false, 'coverage below complete and no last word');
+}
+// Ending evidence: the line aligned in order to what was heard.
+{
+  const w = (s: string) => tokens(s);
+  assert.equal(endingEvidence(w('I never said that'), w('i never said that')).supported, true, 'whole line');
+  assert.equal(endingEvidence(w('I never said that'), w('i never said')).supported, false, 'stopped before the last word');
+  assert.equal(endingEvidence(w('I never said that'), w('i uh never said that')).supported, true, 'a filler in the middle is fine');
+  assert.equal(endingEvidence(w('I said no, and I meant no'), w('i said no')).supported, false, 'an early "no" is not the ending');
+  assert.equal(endingEvidence(w('No, no, no'), w('no no')).supported, false, 'two of three repeats');
+  assert.equal(endingEvidence(w('No, no, no'), w('no no no')).supported, true);
+  assert.equal(endingEvidence(w('See you tomorrow'), w('see you tomorow')).supported, true, 'a slightly misheard long word');
+  assert.equal(endingEvidence(w('Get out'), w('get out')).supported, true, 'two-word line: both words');
+  assert.equal(endingEvidence(w('Get out'), w('out')).supported, false);
+  assert.equal(wordsMatch('cat', 'cap'), false, 'short words must match exactly');
+  assert.equal(wordsMatch('tomorrow', 'tomorow'), true);
+  assert.equal(silenceWindowMs(1500, 1440, 1000, { endSupported: true, contentSignal: true }), 250, 'ending heard → 250 ms');
+}
+{
+  // End to end: the partner is cued 250 ms after the actor stops once the
+  // line's ending was heard — versus a full second when it was not.
+  const run = (said: string) => {
+    const turn = new LineTurn('I never said that', 1440, 1000, { current: newLevelGate() });
+    let t = 1000;
+    for (let k = 0; k < 20; k++) { turn.level(-30, t, 0.9); t += 50; }
+    const lastSpeech = t - 50;
+    turn.transcript(said);
+    for (let k = 0; k < 60; k++) { if (turn.level(-60, t, 0.05)) return t - lastSpeech; t += 50; }
+    return -1;
+  };
+  assert.equal(run('i never said that'), 250, 'ending heard: 250 ms');
+  assert.ok(run('i never said') >= 1000, 'ending not heard: waits patience');
+}
+// Sounds ("Hmm.") — device: a hum took 9.6 s to register in the Rehearsal Room.
+{
+  assert.equal(interjection('hm'), 'hmm');
+  assert.equal(interjection('mm'), 'hmm');
+  assert.equal(interjection('mhm'), 'hmm');
+  assert.equal(interjection('um'), 'uh');
+  assert.equal(interjection('him'), null, 'a real word is not a sound');
+  assert.equal(interjection('no'), null);
+  assert.equal(interjection('home'), null);
+  assert.equal(wordsMatch('hmm', 'hm'), true, 'the script and the recognizer spell the hum differently');
+  assert.equal(wordsMatch('hmm', 'him'), false);
+  assert.equal(endingEvidence(tokens('Hmm.'), tokens('mm')).supported, true);
+  const g = JSON.parse(lineGrammar('Hmm.') as string) as string[];
+  assert.ok(g.includes('hm') && g.includes('mm'), 'the recognizer is offered every spelling');
+  const hum = (text: string) => {
+    const turn = new LineTurn(text, 800, 1000, { current: newLevelGate() });
+    let t = 1000;
+    for (let k = 0; k < 30; k++) { turn.level(-60, t, 0.05); t += 50; }  // room tone
+    for (let k = 0; k < 10; k++) { turn.level(-30, t, 0.1); t += 50; }   // a hum the VAD calls "not speech"
+    const lastHum = t - 50;
+    for (let k = 0; k < 60; k++) { if (turn.level(-60, t, 0.05)) return t - lastHum; t += 50; }
+    return -1;
+  };
+  assert.equal(hum('Hmm.'), 500, 'a one-word sound line: the hum counts, 500 ms after it');
+  assert.equal(hum('I never said that at all'), -1, 'on a real line, loudness the VAD rejects is not speech');
+}
+// After the ending is heard, the turn ends promptly even when room noise
+// keeps flicking the VAD (device: 0.9-1.1 s between the last word and the turn end).
+{
+  const flicker = (said: string) => {
+    const turn = new LineTurn('I never said that', 1440, 1000, { current: newLevelGate() });
+    let t = 1000;
+    for (let k = 0; k < 20; k++) { turn.level(-30, t, 0.9); t += 50; }
+    turn.transcript(said, t - 50);
+    for (let k = 0; k < 60; k++) {
+      if (turn.level(-50, t, k % 4 === 0 ? 0.6 : 0.2)) return { at: t, rule: turn.endedBy };
+      t += 50;
+    }
+    return null;
+  };
+  assert.deepEqual(flicker('i never said that'), { at: 2350, rule: 'stable' }, '400 ms after the last word, at the first 150 ms of quiet');
+  assert.equal(flicker('i never said'), null, 'ending not heard: flicker keeps the turn open');
+  // The low-confidence tail (0.35-0.5) no longer holds the turn open once the ending is heard.
+  const turn = new LineTurn('I never said that', 1440, 1000, { current: newLevelGate() });
+  let t = 1000;
+  for (let k = 0; k < 20; k++) { turn.level(-30, t, 0.9); t += 50; }
+  const lastSpeech = t - 50;
+  turn.transcript('i never said that', lastSpeech);
+  let ended = -1;
+  for (let k = 0; k < 40 && ended < 0; k++) { if (turn.level(-50, t, 0.42)) ended = t - lastSpeech; t += 50; }
+  assert.equal(ended, 250, 'VAD at 0.42 after the ending: quiet, 250 ms');
+}
+// Long lines: 12 of 17 words heard, last two in order → the ending counts.
+{
+  const line = tokens('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen');
+  const heard = tokens('one two four five seven eight ten eleven thirteen fifteen sixteen seventeen');
+  assert.equal(endingEvidence(line, heard).supported, true);
+  assert.equal(endingEvidence(line, tokens('one two three four five six seven eight nine ten sixteen seventeen')).supported, true);
+  assert.equal(endingEvidence(line, tokens('sixteen seventeen')).supported, false, 'only the last two words: not enough');
 }
 console.log('rehearsal helpers ok');

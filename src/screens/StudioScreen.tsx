@@ -10,9 +10,10 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useToast } from '../components/Toast';
 import { ApiError, Projects, Tts, Voices, playableLines } from '../api';
 import { cacheClip, clipKey } from '../lib/audio';
-import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback } from '../lib/engine';
+import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback, type MicHandle } from '../lib/engine';
 import { levelWindow } from '../lib/pcm';
-import { buildPrepLines, estimateDuration, expectedMs, followProgress, LineTurn, newLevelGate, STUDIO_PATIENT_MS } from '../lib/rehearsal';
+import { pickLocalEngine, releaseLocalStt, startLocalSession, type LocalPlan, type LocalSpeechSession } from '../lib/localStt';
+import { buildPrepLines, estimateDuration, expectedMs, followProgress, hasBeat, LineTurn, newLevelGate, STUDIO_PATIENT_MS } from '../lib/rehearsal';
 import { diag, newRunId } from '../lib/diag';
 import { ensureSpeechPermission, startSpeechSession, type SpeechSession } from '../lib/speech';
 import { createSpokenStore } from '../components/SpokenLine';
@@ -270,6 +271,14 @@ export default function StudioScreen({ navigation, route }: Props) {
         // scene is being prepared: any system prompt (iOS speech permission,
         // Android's offline-model download) comes here, never during the
         // count-in or the take.
+        // Self-Tape records video *with audio* through the camera, and on
+        // Android the camera takes the microphone: a second recorder (our Vosk
+        // / Whisper engine) is then starved — it gets silence, so no words
+        // reach the follower, no speech is detected, and every line waits out
+        // the stall timer (~5-6 s). The phone's recognizer runs as a system
+        // service that shares the mic with the camera, so Self-Tape uses it.
+        // (The Rehearsal Room has no camera and keeps the fast Vosk engine.)
+        localStt.current = null;
         speechOk.current = await ensureSpeechPermission();
         if (!alive.current) return;
         setPrep(null);
@@ -286,6 +295,7 @@ export default function StudioScreen({ navigation, route }: Props) {
       void endSession();
       stopPlayback();
       void closeEngine();
+      void releaseLocalStt();
     };
   }, [projectId]);
 
@@ -315,7 +325,8 @@ export default function StudioScreen({ navigation, route }: Props) {
       // The recognizer warms up during the count-in (its engine and permission
       // were settled while the scene was prepared), so the first line is
       // followed from its first word.
-      ensureSession();
+      if (localStt.current) void startLocalTake();
+      else ensureSession();
       // The first partner line is decoded before it's needed.
       const first = linesRef.current[rollFrom.current];
       const firstClip = first && !first.mine ? clips.current.get(rollFrom.current) : undefined;
@@ -330,7 +341,7 @@ export default function StudioScreen({ navigation, route }: Props) {
       await waitAids();
       // A flip during the count-in rebinds the camera (Android): record on the new one.
       while (!cameraReadyRef.current && alive.current) await sleep(100);
-      diag('stt.mode', { run: runId.current, mode: speechOk.current ? 'device' : 'level-only' });
+      diag('stt.mode', { run: runId.current, mode: localStt.current ? localStt.current.engine : speechOk.current ? 'device' : 'level-only' });
       setCountdown(null);
       if (!alive.current) return;
       void record();
@@ -440,7 +451,42 @@ export default function StudioScreen({ navigation, route }: Props) {
     });
     return speechSession.current;
   };
-  const endSession = () => { const ss = speechSession.current; speechSession.current = null; return ss ? ss.stop() : Promise.resolve(); };
+  // Local mode (Android, model ready): one engine mic for the take feeds
+  // both the recognizer and the listening line's loudness.
+  const localStt = useRef<LocalPlan | null>(null);
+  const local = useRef<LocalSpeechSession | null>(null);
+  const takeMic = useRef<MicHandle | null>(null);
+  const micLevel = useRef<((db: number, now: number) => void) | null>(null);
+  const localStarting = useRef<Promise<void> | null>(null);
+  const startLocalTake = () => {
+    localStarting.current ??= (async () => {
+      try {
+        const plan = localStt.current;
+        if (!plan) return;
+        const ls = startLocalSession(plan, {
+          tag: { run: runId.current },
+          // Recognition gone for good: the mic still gives levels, so lines
+          // keep ending on silence; only the word follower stops.
+          onFatal: () => { const l = local.current; local.current = null; void l?.stop(); onSpeechFatal.current(); },
+        });
+        if (!alive.current) { void ls.stop(); return; }
+        local.current = ls;
+        const feed = levelWindow(50, (db, now) => micLevel.current?.(db, now));
+        takeMic.current = await startMic((frame, rate) => { local.current?.pushFrame(frame, rate); feed(frame, rate, Date.now()); });
+      } catch (e) {
+        diag('stt.take_failed', { run: runId.current, message: e instanceof Error ? e.message : String(e) });
+        localStt.current = null;
+      } finally {
+        localStarting.current = null;
+      }
+    })();
+    return localStarting.current;
+  };
+  const endSession = () => {
+    const ss = speechSession.current, ls = local.current, mic = takeMic.current;
+    speechSession.current = null; local.current = null; takeMic.current = null; micLevel.current = null;
+    return Promise.all([ss?.stop(), ls?.stop(), mic?.stop()]).then(() => undefined);
+  };
   // The room's noise floor, learned across the take.
   const gate = useRef(newLevelGate());
   /** Stop listening; resolves once the mic is released (recognizer ended, meter stopped). */
@@ -514,12 +560,41 @@ export default function StudioScreen({ navigation, route }: Props) {
     const tag = { run: runId.current, line: s };
     // "Listening" only once a mic source is actually live.
     setActivity('preparing');
-    const finish = () => { if (live()) advance(s); };
-    const text = linesRef.current[s].text;
+    const lineObj = linesRef.current[s];
+    const text = lineObj.text;
     const expected = expectedMs(text);
     const next = clips.current.get(s + 1);
     if (next && !next.startsWith('mock:')) preloadClip(next);
-    const turn = new LineTurn(text, expected, STUDIO_PATIENT_MS, gate);
+    const turn = new LineTurn(text, expected, STUDIO_PATIENT_MS, gate, { cueAfter: lineObj.cueAfter, beat: hasBeat(lineObj) });
+    // Every turn end says why (level / words-quiet / cue / stall) and how much
+    // of the line was heard, so the logs show exactly where any delay came from.
+    const finish = (by: 'level' | 'quiet' | 'cue' | 'stall') => {
+      if (!live()) return;
+      diag('turn.end', { ...tag, by, ...turn.stats() });
+      advance(s);
+    };
+    // Self-Tape may get words but no audio level (the camera holds the mic),
+    // so the turn can also end from recognition alone, once the words stop:
+    // soon after the line's ending is heard; later if most of it was; and
+    // eventually for anything heard at all — never the 5 s+ stall while
+    // recognition is clearly following the actor.
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const QUIET_AFTER_END_MS = 400;
+    const QUIET_WEAK_MS = 1500;
+    const QUIET_ANY_MS = 2500;
+    // A recognition result: follow the words, and a [CUE] reached ends the line now.
+    const onWords = (t: string) => {
+      if (!live()) return;
+      lastActivity = Date.now();
+      const cued = turn.transcript(t);
+      spoken.set(followProgress(text, t, spoken.get()));
+      if (cued) { finish('cue'); return; }
+      const delay = turn.reachedEnd() ? QUIET_AFTER_END_MS : turn.coverage >= 0.75 ? QUIET_WEAK_MS : turn.coverage > 0 ? QUIET_ANY_MS : 0;
+      if (delay) {
+        clearTimeout(quiet);
+        quiet = setTimeout(() => finish('quiet'), delay);
+      }
+    };
     let stopSpeech: () => Promise<void> = () => Promise.resolve();
     let stopMeter: () => Promise<unknown> = () => Promise.resolve();
     let metering = false;
@@ -531,31 +606,42 @@ export default function StudioScreen({ navigation, route }: Props) {
     // ponytail: fixed grace; tune per device if it cuts actors off.
     let lastActivity = Date.now();
     const stallMs = Math.max(5000, expected * 1.5 + 2000);
-    const stall = setInterval(() => { if (live() && Date.now() - lastActivity > stallMs) { diag('stt.stall_advance', tag); finish(); } }, 250);
-    endListen.current = () => { clearInterval(stall); clearTimeout(probe); return Promise.all([stopSpeech(), stopMeter()]); };
+    const stall = setInterval(() => { if (live() && Date.now() - lastActivity > stallMs) finish('stall'); }, 250);
+    endListen.current = () => { clearInterval(stall); clearTimeout(probe); clearTimeout(quiet); return Promise.all([stopSpeech(), stopMeter()]); };
     const markListening = () => { if (live()) { lastActivity = Date.now(); setActivity((a) => (a === 'speaking' ? a : 'listening')); } };
 
     const onLevel = (db: number) => {
       if (!live()) return;
       const now = Date.now();
-      const done = turn.level(db, now);
+      const done = turn.level(db, now, local.current?.vad);
       if (gate.current.speaking) {
         lastActivity = now;
         if (!heardSaid) { heardSaid = true; setActivity('speaking'); }
       }
-      if (done) finish();
+      if (done) finish('level');
     };
-    // A metered recorder as the level source, when recognition can't give one.
-    const meter = () => {
-      if (metering) return;
-      metering = true;
-      diag('meter.start', tag);
-      const feed = levelWindow(50, (db) => onLevel(db));
-      const handle = startMic((frame, rate) => feed(frame, rate, Date.now()));
-      stopMeter = () => handle.then((h) => h.stop(), () => null);
-      handle.then(() => { if (token === listenToken.current) markListening(); }, () => diag('meter.failed', tag));
-    };
+    // No metered fallback in Self-Tape: the camera is recording through the
+    // mic, so a second recorder here would get only silence and could disturb
+    // the take's own audio. The line ends from recognition (onWords) instead.
+    const meter = () => { if (!metering) { metering = true; diag('meter.skipped', tag); } };
 
+    // Local mode: loudness and speech (VAD) from the take mic, words from the local session.
+    if (localStt.current) {
+      const attach = () => {
+        if (!live()) return;
+        if (!takeMic.current) { meter(); return; } // the take mic didn't start
+        micLevel.current = onLevel;
+        markListening();
+        const ls = local.current;
+        onSpeechFatal.current = () => { if (live()) turn.speechLost(); };
+        ls?.beginLine({ expected: text, onReady: markListening, onTranscript: onWords });
+        stopSpeech = () => { ls?.endLine(); if (micLevel.current === onLevel) micLevel.current = null; onSpeechFatal.current = () => {}; return Promise.resolve(); };
+      };
+      // Back from the background the take mic was stopped: start it again.
+      if (!takeMic.current) void startLocalTake().then(attach);
+      else attach();
+      return;
+    }
     if (!speechOk.current) { meter(); return; }
 
     const ss = ensureSession();
@@ -563,12 +649,7 @@ export default function StudioScreen({ navigation, route }: Props) {
     onSpeechFatal.current = () => { if (!live()) return; turn.speechLost(); meter(); };
     ss.beginLine({
       onReady: markListening,
-      onTranscript: (t) => {
-        if (!live()) return;
-        lastActivity = Date.now();
-        turn.transcript(t);
-        spoken.set(followProgress(text, t, spoken.get()));
-      },
+      onTranscript: onWords,
       onVolume: (db) => { gotVolume = true; onLevel(db); },
     });
     stopSpeech = () => { ss.endLine(); onSpeechFatal.current = () => {}; return Promise.resolve(); };
@@ -601,6 +682,9 @@ export default function StudioScreen({ navigation, route }: Props) {
   const pause = () => {
     if (!send({ type: 'PAUSE' })) return;
     void silenceScene();
+    // The mic stops while paused (as the permission text says); your next
+    // line starts the recognizer and the take mic again.
+    void endSession();
     if (!recordingRef.current || recPaused.current) return;
     let canToggle = false;
     try { canToggle = !!cameraRef.current?.getSupportedFeatures().toggleRecordingAsyncAvailable; } catch {}

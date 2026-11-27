@@ -21,11 +21,12 @@ import {
 } from '../lib/audio';
 import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback, type ClipEnd, type MicHandle } from '../lib/engine';
 import { levelWindow } from '../lib/pcm';
+import { pickLocalEngine, releaseLocalStt, startLocalSession, type LocalSpeechSession } from '../lib/localStt';
 import * as FileSystem from 'expo-file-system/legacy';
 import { askMicrophone, openSettingsForPermission } from '../lib/permissions';
 import { useReduceMotion } from '../lib/motion';
 import {
-  buildSequence, clip, estimateDuration, expectedMs, findRedoStep, followProgress, LineTurn, newLevelGate, PATIENT_MS,
+  buildSequence, clip, estimateDuration, expectedMs, findRedoStep, followProgress, hasBeat, LineTurn, newLevelGate, PATIENT_MS,
   sceneWindow, ttsContext,
 } from '../lib/rehearsal';
 import { ensureSpeechPermission, startSpeechSession, type SpeechSession } from '../lib/speech';
@@ -128,6 +129,11 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   const captures = useRef(new Map<number, Capture>());
   const pendingTranscripts = useRef(new Map<number, Promise<TranscriptResult | null>>());
   const pendingCapture = useRef<Promise<void> | null>(null);
+  // Resolves the moment the user line's mic + recognizer are released — which
+  // is all the partner's line needs before it can start. The rest of the
+  // capture (encoding the clip, kicking off transcription) runs after this, so
+  // it no longer sits between the actor finishing and the partner replying.
+  const pendingRelease = useRef<Promise<void>>(Promise.resolve());
   // The current turn (level + words → done) and the room's noise floor,
   // learned across the run.
   const turnRef = useRef<LineTurn>(new LineTurn('', 0, PATIENT_MS, { current: newLevelGate() }));
@@ -222,6 +228,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       stopPlayback();
       stopWords();
       void endRunSpeech();
+      void runLocal.current?.stop();
+      runLocal.current = null;
+      void releaseLocalStt();
       void micHandle.current?.stop();
       micHandle.current = null;
       void closeEngine();
@@ -272,8 +281,21 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     // (Done Speaking only), exactly as the start card's notice promises.
     setMic(await askMicrophone());
     configureSession('rehearsal');
-    speechOkRef.current = micRef.current === 'granted' && (await ensureSpeechPermission());
-    diag('stt.mode', { run: runIdRef.current, mode: speechOkRef.current ? 'device' : 'level-only' });
+    // Android with the on-device model downloaded: our own recognizer
+    // (Vosk for English, Whisper otherwise) for the run, fed only from your
+    // lines' mic capture.
+    // Otherwise the phone's recognizer, as before.
+    void runLocal.current?.stop();
+    runLocal.current = null;
+    const plan = micRef.current === 'granted' ? await pickLocalEngine(linesRef.current.filter((l) => l.mine).map((l) => l.text)) : null;
+    if (plan) {
+      runLocal.current = startLocalSession(plan, {
+        tag: { run: runIdRef.current },
+        onFatal: () => { const l = runLocal.current; runLocal.current = null; void l?.stop(); onRunSpeechFatal.current(); },
+      });
+    }
+    speechOkRef.current = !runLocal.current && micRef.current === 'granted' && (await ensureSpeechPermission());
+    diag('stt.mode', { run: runIdRef.current, mode: runLocal.current ? plan?.engine ?? 'local' : speechOkRef.current ? 'device' : 'level-only' });
 
     played.current.clear();
     captures.current.clear();
@@ -380,10 +402,10 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         return;
       }
     }
-    // The partner speaks only once your last line's mic is fully released
-    // (recorder stopped, recognizer ended): a recognizer still closing can
-    // take audio focus, and expo-audio pauses every player when focus is lost.
-    await pendingCapture.current;
+    // The partner speaks once your last line's mic + recognizer are released
+    // (a recognizer still closing can take audio focus). It waits only for
+    // that release, not for the clip to be encoded and sent for transcription.
+    await pendingRelease.current;
     if (epoch !== epochRef.current) return;
     const tag = { run: runIdRef.current, line: sq[s] };
     let end: ClipEnd;
@@ -413,8 +435,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     const ls = linesRef.current, sq = seqRef.current;
     setPhaseBoth('my-turn');
     if (s + 1 < sq.length && !ls[sq[s + 1]].mine) getAi(s + 1).then((ai) => { if (ai.uri) preloadClip(ai.uri); }, () => {});
-    const text = ls[sq[s]].text;
-    const turn = new LineTurn(text, expectedMs(text), PATIENT_MS, gate);
+    const lineObj = ls[sq[s]];
+    const text = lineObj.text;
+    const turn = new LineTurn(text, expectedMs(text), PATIENT_MS, gate, { cueAfter: lineObj.cueAfter, beat: hasBeat(lineObj) });
     turnRef.current = turn;
     level.setValue(0);
     spoken.set(0);
@@ -428,11 +451,12 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     // "Listening" only once the recorder is running and, with recognition,
     // the recognizer is ready too (or has had 2 s to get there).
     let recReady = false;
-    let sttReady = !speechOkRef.current;
+    const localStt = runLocal.current;
+    let sttReady = !speechOkRef.current && !localStt;
     const ready = () => { if (recReady && sttReady && epoch === epochRef.current) setListening(true); };
     // Recognition starts first, alongside the recorder rather than after it,
     // so the follower hears the first words too.
-    if (speechOkRef.current) {
+    if (localStt || speechOkRef.current) {
       startWords(text, turn, epoch, tag, () => { sttReady = true; ready(); });
       setTimeout(() => { sttReady = true; ready(); }, 2000);
     }
@@ -441,11 +465,12 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     const feed = levelWindow(50, (db, now) => {
       if (epoch !== epochRef.current || phaseRef.current !== 'my-turn') return;
       level.setValue(Math.min(1, Math.max(0, (db + 60) / 60)));
-      if (turn.level(db, now)) void handleDone();
+      if (turn.level(db, now, localStt?.vad)) void handleDone();
     });
     try {
       micHandle.current = await startMic((frame, rate) => {
         if (epoch !== epochRef.current) return;
+        localStt?.pushFrame(frame, rate);
         feed(frame, rate, Date.now());
       }, `line-${runIdRef.current}-${sq[s]}-${Date.now()}`);
       if (epoch !== epochRef.current) { void micHandle.current.stop(); micHandle.current = null; return; }
@@ -468,6 +493,8 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   // whenever the scene halts — pause, redo, back, restart, leaving the app,
   // the end of the run — to start again on your next line.
   const runSpeech = useRef<SpeechSession | null>(null);
+  // The run's on-device session (Android, model ready), when used instead.
+  const runLocal = useRef<LocalSpeechSession | null>(null);
   const onRunSpeechFatal = useRef<() => void>(() => {});
   const ensureRunSpeech = () => {
     if (!speechOkRef.current || runSpeech.current) return runSpeech.current;
@@ -492,14 +519,16 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     const onTranscript = (t: string) => {
       if (!live()) return;
       if (t) w.heard = true;
-      turn.transcript(t);
+      const cued = turn.transcript(t);
       spoken.set(followProgress(text, t, spoken.get()));
+      // A [CUE] reached: the partner comes in now, without waiting for silence.
+      if (cued) { diag('line.cue', tag); void handleDone(); }
     };
-    const ss = ensureRunSpeech();
+    const ss = runLocal.current ?? ensureRunSpeech();
     if (!ss) { onReady(); return; }
     diag('stt.line', tag);
     onRunSpeechFatal.current = () => { if (live()) { turn.speechLost(); onReady(); } };
-    ss.beginLine({ onReady, onTranscript });
+    ss.beginLine({ expected: text, onReady, onTranscript });
     w.stop = () => { ss.endLine(); onRunSpeechFatal.current = () => {}; return Promise.resolve(); };
   };
   /** Resolves once the recognizer has fully ended. */
@@ -510,13 +539,13 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   };
 
   // Stop the mic and hand the clip to transcription without blocking the reply.
-  const captureUserLine = async (idx: number) => {
+  const captureUserLine = async (idx: number, release: () => void = () => {}) => {
     const e = turnRef.current.ep;
     // Recognition heard words but the recorder delivered no signal at all:
     // this device silences one of two concurrent mic captures, so the m4a
     // scoring needs is empty. Recognition steps aside for the rest of the run.
     if (words.current.heard && !turnRef.current.hadSignal) { speechOkRef.current = false; void endRunSpeech(); }
-    diag('line.completed', { run: runIdRef.current, line: idx, heardWords: words.current.heard, hadSignal: turnRef.current.hadSignal });
+    diag('line.completed', { run: runIdRef.current, line: idx, heardWords: words.current.heard, hadSignal: turnRef.current.hadSignal, ...turnRef.current.stats() });
     // The recorder is released before this resolves (the partner's audio and
     // the next line's mic wait on it). The recognizer gets at most 250 ms: the
     // next recognizer waits for its full teardown on its own, and waiting the
@@ -524,6 +553,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     const mic = micHandle.current;
     micHandle.current = null;
     const [file] = await Promise.all([mic ? mic.stop().catch(() => null) : null, Promise.race([stopWords(), sleep(250)])]);
+    // Mic + recognizer are now free: let the partner's line start immediately.
+    // Encoding and transcription below no longer block it.
+    release();
     setListening(false);
     level.setValue(0);
     let audio: RecordedAudio | null = null;
@@ -561,7 +593,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     if (phaseRef.current !== 'my-turn' || advancingRef.current) return;
     advancingRef.current = true;
     const idx = seqRef.current[stepRef.current];
-    pendingCapture.current = captureUserLine(idx);
+    let release = () => {};
+    pendingRelease.current = new Promise<void>((r) => { release = r; });
+    pendingCapture.current = captureUserLine(idx, release).finally(release);
     played.current.add(idx);
     void processStep(stepRef.current + 1);
     advancingRef.current = false;

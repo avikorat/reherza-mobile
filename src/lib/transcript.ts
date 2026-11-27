@@ -36,3 +36,24 @@ export function lineText(t: TranscriptState, b: LineBaseline): string {
   parts[0] = words(parts[0]).slice(b.skip).join(' ');
   return parts.filter(Boolean).join(' ');
 }
+
+// ── Utterance streams (on-device Vosk / Whisper) ───────────────────────────
+// The on-device engine reports utterances by id: refreshed while in progress,
+// then marked complete. A late refresh of an utterance already complete is
+// ignored, and a new one starting before the last was marked complete keeps
+// what the last one had.
+
+export interface UtteranceState { t: TranscriptState; current: string | null; completed: string[] }
+
+export const emptyUtterances = (): UtteranceState => ({ t: emptyTranscript(), current: null, completed: [] });
+
+/** Apply one utterance event; null when it changes nothing (a stale update). */
+export function applyUtterance(s: UtteranceState, id: string, text: string, final: boolean): UtteranceState | null {
+  if (s.completed.includes(id)) return null;
+  let t = s.t;
+  if (s.current && s.current !== id) t = commitInterim(t);
+  t = applyResult(t, text, final);
+  // Only recent ids are kept: an utterance's late updates arrive within moments.
+  return final ? { t, current: null, completed: [...s.completed.slice(-20), id] } : { t, current: id, completed: s.completed };
+}
+

@@ -5,7 +5,7 @@ import { initialTake, reduceTake, takeControls, type Take, type TakeEvent } from
 import { readClipStatus, stallVerdict } from '../src/lib/clipWatch.ts';
 import { base64Bytes, decodeBase64, encodeBase64, inspectAudio, parseWav } from '../src/lib/audioFormat.ts';
 import { prepareVoices } from '../src/lib/prepareVoices.ts';
-import { applyResult, baselineOf, commitInterim, emptyTranscript, lineText } from '../src/lib/transcript.ts';
+import { applyResult, applyUtterance, baselineOf, commitInterim, emptyTranscript, emptyUtterances, lineText, type UtteranceState } from '../src/lib/transcript.ts';
 import { leadingSilenceSeconds, levelWindow, rmsDb } from '../src/lib/pcm.ts';
 import { cueText, parsePrompter, positionAfterDrag, prompterTop, PROMPTER_DEFAULTS } from '../src/lib/teleprompter.ts';
 
@@ -223,5 +223,21 @@ assert.equal(stallVerdict(false, false), 'interrupted', 'app in the background â
   for (let k = 0; k < 10; k++) feed(new Float32Array(320).fill(0.1), rate, k * 20); // ten 20 ms frames
   assert.equal(levels.length, 3, '20 ms frames are grouped into ~50 ms readings (a reading per 3 frames)');
   assert.equal(levels[0], -20);
+}
+// on-device engine utterances onto per-line transcripts.
+{
+  const step = (s: UtteranceState, id: string, text: string, final: boolean) => applyUtterance(s, id, text, final) ?? s;
+  let s = emptyUtterances();
+  s = step(s, 'a', 'where were', false);                   // the partner, picked up by the mic
+  const b = baselineOf(s.t);                              // your line begins
+  s = step(s, 'a', 'where were you', true);               // the partner's utterance completes late
+  s = step(s, 'b', 'i was', false);
+  assert.equal(lineText(s.t, b), 'you i was', 'only a late tail of the partner can leak, then your words');
+  const b2 = baselineOf(s.t);
+  s = step(s, 'b', 'i was home', true);
+  assert.equal(applyUtterance(s, 'b', 'i was home again', false), null, 'a late refresh of a finished utterance is ignored');
+  s = step(s, 'c', 'all', false);
+  s = step(s, 'd', 'night', false);                       // a new one before 'c' was marked complete
+  assert.equal(lineText(s.t, b2), 'home all night', 'the earlier utterance is kept when a new one starts');
 }
 console.log('studio helpers ok');

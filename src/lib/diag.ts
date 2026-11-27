@@ -21,7 +21,10 @@ export type DiagFields = Record<string, string | number | boolean | null | undef
 export function diag(event: string, fields: DiagFields = {}): void {
   try {
     const line = JSON.stringify({ t: Date.now(), n: ++seq, event, ...fields });
-    console.log(`[reherza] ${line}`);
+    // Only in development: a release build must not stream diagnostics to the
+    // device log (adb logcat), where anyone with the phone could read them.
+    // The in-memory ring buffer (DiagSheet) still works in every build.
+    if (__DEV__) console.log(`[reherza] ${line}`);
     recent.push(line);
     if (recent.length > RECENT_MAX) recent.splice(0, recent.length - RECENT_MAX);
     listeners.forEach((f) => f());

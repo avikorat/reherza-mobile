@@ -270,7 +270,10 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
 
 export interface SpeechSession {
   /** Start following a line: transcripts from here on, and the input level. */
-  beginLine(h: Pick<LineHandlers, 'onTranscript' | 'onVolume' | 'onReady'>): void;
+  beginLine(h: Pick<LineHandlers, 'onTranscript' | 'onVolume' | 'onReady'> & {
+    /** The line's words, for a recognizer that is limited to them (Vosk). */
+    expected?: string;
+  }): void;
   /** Stop following; the session keeps running, so nothing waits on this. */
   endLine(): void;
   /** True once the recognizer is listening (and not in a restart). */

@@ -84,6 +84,20 @@
           "androidForegroundService": false,
           "androidPermissions": []
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "buildArchs": ["arm64-v8a", "armeabi-v7a"],
+            "packagingOptions": {
+              "exclude": ["**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so"]
+            },
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "# Our own native speech module is reached by the JS bridge by name.\n-keep class expo.modules.stt.** { *; }\n# Vosk / JNA and sherpa-onnx (ONNX Runtime, Whisper, Silero) call into Java\n# from C by class and field name: R8 renaming them crashes at runtime.\n-keep class org.vosk.** { *; }\n-keep class com.sun.jna.** { *; }\n-keep class * extends com.sun.jna.** { *; }\n-keep class com.k2fsa.sherpa.onnx.** { *; }\n-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }\n# JNA references java.awt.* for desktop JVMs; those classes do not exist on\n# Android and the code path never runs, so let R8 ignore the missing refs.\n-dontwarn java.awt.**"
+          }
+        }
       ]
     ]
   }

@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'co.reherza'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.stt"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+repositories {
+  // sherpa-onnx (ONNX Runtime, Whisper, Silero VAD) is published on JitPack only.
+  maven { url 'https://www.jitpack.io' }
+}
+
+dependencies {
+  implementation 'com.alphacephei:vosk-android:0.3.70@aar'
+  implementation 'net.java.dev.jna:jna:5.17.0@aar'
+  implementation 'com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.2@aar'
+}

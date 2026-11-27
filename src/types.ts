@@ -30,7 +30,11 @@ export interface ParsedLine {
   audioTags?: string[];
 }
 
-export type PlayableLine = ParsedLine & { mine: boolean };
+export type PlayableLine = ParsedLine & {
+  mine: boolean;
+  /** Your line had a [CUE] after this many words: the partner comes in there, without waiting for you to stop. */
+  cueAfter?: number;
+};
 
 export type ParseStatus = 'processing' | 'ready' | 'failed';
 

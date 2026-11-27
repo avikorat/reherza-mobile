@@ -7,6 +7,7 @@ import { useTheme } from '../ThemeContext';
 import { fonts } from '../theme';
 import type { TabParamList } from '../types';
 import { ensureOfflineSpeechModel } from '../lib/speech';
+import { ensureLocalModels } from '../lib/localStt';
 
 import HomeScreen from '../screens/HomeScreen';
 import PlayhouseScreen from '../screens/PlayhouseScreen';
@@ -33,9 +34,13 @@ export default function TabNavigator() {
   // assuming one keeps the labels off the indicator on a notched iPhone and
   // avoids 24pt of dead space on a device that has none.
   const insets = useSafeAreaInsets();
-  // Signed in: start getting the on-device speech model onto Android phones
-  // now, so it's ready before the first rehearsal (see ensureOfflineSpeechModel).
-  useEffect(() => { void ensureOfflineSpeechModel(); }, []);
+  // Signed in: get on-device speech recognition onto Android phones now, so
+  // it's ready before the first rehearsal. Our own models (Vosk and the VAD, ~41 MB)
+  // first; only if that can't be fetched, Google's offline model for the
+  // phone's recognizer. Nothing to do on iOS.
+  useEffect(() => {
+    void (async () => { if (!(await ensureLocalModels())) await ensureOfflineSpeechModel(); })();
+  }, []);
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
