@@ -19,5 +19,5 @@ interface SttNative {
   addListener(event: 'onText', listener: (e: SttText) => void): { remove(): void };
 }
 
-/** Android only (modules/stt); null elsewhere or in a build without it. */
+/** Android and iOS (modules/stt); null on web or in a build without it. */
 export default requireOptionalNativeModule<SttNative>('ReherzaStt');

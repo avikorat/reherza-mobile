@@ -75,7 +75,7 @@ const extFromMime = (mime?: string) => {
  *  - A file already there is reused only if it is this payload (same size): a
  *    partial write from an interrupted run, or an older clip under the same
  *    key, would otherwise be replayed silently forever. Empty audio is refused. */
-export async function cacheClip(key: string, audioBase64: string, mimeType?: string): Promise<string> {
+export async function cacheClip(key: string, audioBase64: string, mimeType?: string, dir = FileSystem.cacheDirectory): Promise<string> {
   // A data: URI or line breaks around the base64 would break native decoding.
   const raw = (audioBase64 || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
   if (!raw) throw new Error('empty-audio');
@@ -87,7 +87,7 @@ export async function cacheClip(key: string, audioBase64: string, mimeType?: str
   });
   const payload = info.fixedBase64 ?? raw;
   const ext = info.container !== 'unknown' ? info.container : extFromMime(mimeType);
-  const uri = `${FileSystem.cacheDirectory}rz-${key}.${ext}`;
+  const uri = dir === FileSystem.cacheDirectory ? `${dir}rz-${key}.${ext}` : `${dir}${key}.${ext}`;
   const fileInfo = await FileSystem.getInfoAsync(uri);
   if (!fileInfo.exists || fileInfo.size !== base64Bytes(payload)) {
     await FileSystem.writeAsStringAsync(uri, payload, { encoding: FileSystem.EncodingType.Base64 });

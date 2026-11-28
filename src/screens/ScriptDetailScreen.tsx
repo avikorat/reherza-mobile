@@ -156,7 +156,7 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
     if (price <= 0) { void apply(); return; }
     Alert.alert(
       `Change ${speaker}’s voice?`,
-      `${speaker}'s lines have already been voiced. The new voice uses ${creditsLabel(price)} when those lines are generated again, at your next rehearsal or self-tape — nothing is charged now, and nothing at all if that voice's audio already exists.` +
+      `${speaker}'s lines have already been voiced. The new voice uses ${creditsLabel(price)} when those lines are generated again: at your next rehearsal or self-tape, or when the app saves this scene on your phone for offline use. Nothing is charged now, and nothing at all if that voice's audio already exists.` +
         (usage?.creditsRemainingMilli != null ? ` You have ${creditsLabel(usage.creditsRemainingMilli)} left.` : ''),
       [{ text: 'Keep current voice', style: 'cancel' }, { text: 'Change voice', onPress: () => void apply() }]
     );

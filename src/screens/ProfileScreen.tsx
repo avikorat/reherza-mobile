@@ -14,6 +14,7 @@ import { useToast } from '../components/Toast';
 import { useTheme } from '../ThemeContext';
 import { useAuth } from '../AuthContext';
 import { Auth, Feedback } from '../api';
+import { deleteUserData } from '../lib/offline';
 import { Cognito, CognitoError, cognitoConfigured } from '../lib/cognito';
 import { LEGAL_DOCUMENTS } from '../legal';
 import { fonts, radii, PRESS_OPACITY, controlPill } from '../theme';
@@ -98,6 +99,8 @@ export default function ProfileScreen({ navigation }: Props) {
     setDeleting(true);
     try {
       await Auth.deleteAccount();
+      // Its scripts, voices and recordings kept on this phone go too.
+      if (user) await deleteUserData(user.id);
       toast({ title: 'Your account has been deleted.' });
       setDeleteOpen(false);
       await doSignOut();

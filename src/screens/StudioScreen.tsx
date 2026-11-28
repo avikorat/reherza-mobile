@@ -9,7 +9,9 @@ import { useKeepAwake } from 'expo-keep-awake';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useToast } from '../components/Toast';
 import { ApiError, Projects, Tts, Voices, playableLines } from '../api';
-import { cacheClip, clipKey } from '../lib/audio';
+import { clipIdOf, isOffline, localClips, saveClip } from '../lib/offline';
+import { fileUri, saveTake } from '../lib/recordings';
+import { voiceFor } from '../lib/sceneSync';
 import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback, type MicHandle } from '../lib/engine';
 import { levelWindow } from '../lib/pcm';
 import { pickLocalEngine, releaseLocalStt, startLocalSession, type LocalPlan, type LocalSpeechSession } from '../lib/localStt';
@@ -28,7 +30,6 @@ import type { PlayableLine, Project, RootStackParamList } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Studio'>;
 
-const DEFAULT_VOICE = 'EXAVITQu4vr4xnSDxMaL';
 type Stage = null | 'checking' | 'camera' | 'voices';
 const PROMPTER_KEY = 'reherza.studio.teleprompter.v1';
 
@@ -102,6 +103,7 @@ export default function StudioScreen({ navigation, route }: Props) {
 
   const clips = useRef<Map<number, string>>(new Map());
   const linesRef = useRef<PlayableLine[]>([]);
+  const titleRef = useRef('');
   const skipped = useRef<number[]>([]);
   const startedAt = useRef(0);
   const discard = useRef(false);
@@ -166,7 +168,7 @@ export default function StudioScreen({ navigation, route }: Props) {
           leave('Set up this script first', 'Pick the character you are playing before recording a self-tape.');
           return;
         }
-        const voiceOf = (s: string) => assigns.find((a) => a.speaker === s)?.voiceId ?? DEFAULT_VOICE;
+        const voiceOf = voiceFor(assigns);
         const prepLines = buildPrepLines(ls, (l) => !(l as PlayableLine).mine, voiceOf);
         if (prepLines.length) {
           const batch = { profile: 'enhanced' as const, sceneTitle: p.title, projectId, lines: prepLines };
@@ -182,6 +184,7 @@ export default function StudioScreen({ navigation, route }: Props) {
           }
         }
         linesRef.current = ls;
+        titleRef.current = p.title;
         setProject(p);
         setLines(ls);
         setStage('camera');
@@ -190,12 +193,19 @@ export default function StudioScreen({ navigation, route }: Props) {
         // As on the web: first wait for the server to have the whole batch
         // ready (Tts.prepare), then fetch each line — by then a cache hit.
         const aiSteps = ls.map((l, i) => (l.mine ? -1 : i)).filter((i) => i >= 0);
-        if (aiSteps.length) {
+        // Lines already saved on the phone play from there (lib/sceneSync):
+        // nothing to prepare for them, online or off.
+        const idOf = (s: number) => clipIdOf(ls[s], voiceOf(ls[s].speaker));
+        const store = await localClips();
+        for (const s of aiSteps) { const saved = store.get(idOf(s)); if (saved) clips.current.set(s, saved); }
+        const missing = aiSteps.filter((s) => !clips.current.has(s));
+        let offline = await isOffline();
+        if (missing.length && !offline) {
           const run = runId.current;
-          setPrep({ done: 0, total: aiSteps.length });
+          setPrep({ done: 0, total: missing.length });
           try {
             const r = await Tts.prepare({ profile: 'enhanced', sceneTitle: p.title, projectId, lines: prepLines }, ({ ready, total }) => {
-              if (alive.current && total) setPrep({ done: Math.min(aiSteps.length, Math.round((ready / total) * aiSteps.length)), total: aiSteps.length });
+              if (alive.current && total) setPrep({ done: Math.min(missing.length, Math.round((ready / total) * missing.length)), total: missing.length });
             });
             diag('tts.prepare.ready', { run, total: r.total, generated: r.generated, cached: r.cached, withheld: r.withheld });
             if (r.withheld) {
@@ -206,12 +216,16 @@ export default function StudioScreen({ navigation, route }: Props) {
             if (!alive.current) return;
             const body = e instanceof ApiError ? (e.body as { code?: string; error?: string } | null) : null;
             diag('tts.prepare.failed', { run, status: e instanceof ApiError ? e.status : 0, code: body?.code });
-            const credits = (e instanceof ApiError && e.status === 402) || body?.code === 'insufficient_voice_allowance';
-            leave(
-              credits ? 'Not enough AI voice credits' : 'Your self-tape couldn’t start',
-              `${body?.error || (e instanceof Error && e.message) || 'Your scene partner’s voices couldn’t be prepared.'}\n\nYour self-tape didn’t start. Nothing was recorded${credits ? ' and no credits were used' : ''}.`
-            );
-            return;
+            // The server can't be reached: record on what's saved on the phone.
+            if (e instanceof ApiError && e.status === 0) offline = true;
+            else {
+              const credits = (e instanceof ApiError && e.status === 402) || body?.code === 'insufficient_voice_allowance';
+              leave(
+                credits ? 'Not enough AI voice credits' : 'Your self-tape couldn’t start',
+                `${body?.error || (e instanceof Error && e.message) || 'Your scene partner’s voices couldn’t be prepared.'}\n\nYour self-tape didn’t start. Nothing was recorded${credits ? ' and no credits were used' : ''}.`
+              );
+              return;
+            }
           }
           if (!alive.current) return;
 
@@ -224,13 +238,14 @@ export default function StudioScreen({ navigation, route }: Props) {
               action: [l.action, l.deliveryNote].filter((v) => v?.trim()).join('; ') || undefined,
               emotion: l.emotion, intensity: l.intensity, audioTags: l.audioTags,
             });
-            return res.mock ? `mock:${estimateDuration(l.text)}` : await cacheClip(`st-${clipKey(`${voiceOf(l.speaker)}|${l.text}`)}`, res.audioBase64, res.mimeType);
+            return res.mock ? `mock:${estimateDuration(l.text)}` : await saveClip(idOf(s), res.audioBase64, res.mimeType);
           };
           let done = 0, cursor = 0;
           let failure: { line: number; status: number; message: string } | null = null;
+          // Skipped when the server dropped out during prepare.
           const worker = async () => {
-            while (cursor < aiSteps.length && alive.current && !failure) {
-              const s = aiSteps[cursor++];
+            while (!offline && cursor < missing.length && alive.current && !failure) {
+              const s = missing[cursor++];
               try {
                 // One retry for a transient failure (network, server busy).
                 clips.current.set(s, await fetchLine(s).catch(async (e) => {
@@ -251,14 +266,15 @@ export default function StudioScreen({ navigation, route }: Props) {
                 }
               } finally {
                 done++;
-                if (alive.current) setPrep({ done, total: aiSteps.length });
+                if (alive.current) setPrep({ done, total: missing.length });
               }
             }
           };
-          await Promise.all(Array.from({ length: Math.min(3, aiSteps.length) }, worker));
+          await Promise.all(Array.from({ length: Math.min(3, missing.length) }, worker));
           if (!alive.current) return;
-          if (failure) {
-            const f = failure as { line: number; status: number; message: string };
+          const f = failure as { line: number; status: number; message: string } | null;
+          if (f?.status === 0) offline = true;
+          else if (f) {
             leave('Your self-tape couldn’t start', `Your scene partner’s line ${f.line + 1} couldn’t be generated (${f.message}${f.status ? `, ${f.status}` : ''}). Your self-tape didn’t start. Nothing was recorded.`);
             return;
           }
@@ -266,6 +282,10 @@ export default function StudioScreen({ navigation, route }: Props) {
         // Mock audio plays nothing (the web says so too): tell the actor up
         // front instead of leaving the partner silently mute.
         const mocks = [...clips.current.values()].filter((c) => c.startsWith('mock:')).length;
+        // Offline, a line never saved on the phone is a silent read.
+        const unsaved = offline ? aiSteps.filter((s) => !clips.current.has(s)) : [];
+        for (const s of unsaved) clips.current.set(s, `mock:${estimateDuration(ls[s].text)}`);
+        if (offline) toast({ title: 'Recording offline', description: `${unsaved.length ? `${unsaved.length} partner ${unsaved.length === 1 ? 'line isn’t' : 'lines aren’t'} saved on this phone yet and will play as silent reads. ` : ''}Your take is kept on this phone.` });
         if (mocks) toast({ title: 'Your scene partner is silent', description: 'The server sent placeholder audio instead of real voices (no voice key is set up on it), so those lines run as silent reads.', variant: 'destructive' });
         // Speech access and the on-device engine are settled now, while the
         // scene is being prepared: any system prompt (iOS speech permission,
@@ -381,7 +401,12 @@ export default function StudioScreen({ navigation, route }: Props) {
       if (skipped.current.length) {
         toast({ title: `${skipped.current.length} line${skipped.current.length === 1 ? '' : 's'} couldn't be voiced`, description: 'Your scene partner skipped them so the take could keep running.', variant: 'destructive' });
       }
-      navigation.replace('TakeReview', { id: projectId, uri: video.uri, durationMs: Math.max(1000, takeMs()) });
+      // Kept on the phone before review, so a take is never lost (lib/recordings).
+      const durationMs = Math.max(1000, takeMs());
+      const mimeType = video.uri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4';
+      const kept = await saveTake({ projectId, title: titleRef.current, uri: video.uri, durationMs, mimeType }).catch(() => null);
+      if (!alive.current) return;
+      navigation.replace('TakeReview', { id: projectId, uri: kept?.file ? fileUri(kept, kept.file) : video.uri, durationMs, recordingId: kept?.id });
     } catch (e) {
       if (token !== recToken.current) return;
       diag('recording.failed', { run: runId.current, token, message: e instanceof Error ? e.message : String(e) });

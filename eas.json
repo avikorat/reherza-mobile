@@ -9,6 +9,10 @@
       "distribution": "internal",
       "android": { "buildType": "apk" }
     },
+    "ios-sim": {
+      "extends": "dev",
+      "ios": { "simulator": true }
+    },
     "production": {
       "autoIncrement": true,
       "android": { "buildType": "app-bundle" }

@@ -10,6 +10,9 @@ import { useTheme } from '../ThemeContext';
 import { History } from '../api';
 import AccountMenu from '../components/AccountMenu';
 import { formatScriptTitle } from '../lib/format';
+import { useOffline } from '../lib/offline';
+import { listRecordings } from '../lib/recordings';
+import { Feather } from '@expo/vector-icons';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
 import type { HistoryResponse, HistoryScript, RootStackParamList, TabParamList } from '../types';
 
@@ -34,6 +37,8 @@ export default function HistoryScreen({ navigation }: Props) {
   const [data, setData] = useState<HistoryResponse | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [onPhone, setOnPhone] = useState<number | null>(null);
+  const offline = useOffline();
 
   const load = useCallback(
     () =>
@@ -42,7 +47,7 @@ export default function HistoryScreen({ navigation }: Props) {
         .catch(() => setFailed(true)),
     []
   );
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => { void load(); void listRecordings().then((r) => setOnPhone(r.length)); }, [load]));
 
   const Tile = ({ s }: { s: HistoryScript }) => {
     const title = formatScriptTitle(s.title);
@@ -90,11 +95,27 @@ export default function HistoryScreen({ navigation }: Props) {
           </Text>
         </View>
 
+        {/* What's kept on the phone: always there, online or not. */}
+        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('DeviceRecordings')} accessibilityRole="button">
+          <Card padding={14} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Feather name="smartphone" size={18} color={theme.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: theme.text }}>On this phone</Text>
+              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>
+                {onPhone ? `${plural(onPhone, 'recording')}, playable offline` : 'Your rehearsals and self-tapes, playable offline'}
+              </Text>
+            </View>
+            <Feather name="chevron-right" size={18} color={theme.muted} />
+          </Card>
+        </TouchableOpacity>
+
         {/* A failed request must never read as "nothing recorded yet". */}
         {failed && !data ? (
           <Card style={{ alignItems: 'center' }} padding={24}>
-            <Text style={[styles.h3, { color: theme.text }]}>Couldn't load your history</Text>
-            <Text style={[styles.body, { color: theme.muted }]}>Your recordings are safe — we just couldn't fetch the list. Please try again.</Text>
+            <Text style={[styles.h3, { color: theme.text }]}>{offline ? "You're offline" : "Couldn't load your history"}</Text>
+            <Text style={[styles.body, { color: theme.muted }]}>
+              {offline ? 'Your account history loads when you’re back online. Everything recorded on this phone is under On this phone.' : 'Your recordings are safe — we just couldn\'t fetch the list. Please try again.'}
+            </Text>
             <GradientButton small label="Try again" onPress={() => void load()} style={{ marginTop: 14 }} />
           </Card>
         ) : !data ? (

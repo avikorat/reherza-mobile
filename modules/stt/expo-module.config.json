@@ -1,5 +1,8 @@
 {
-  "platforms": ["android"],
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["SttModule"]
+  },
   "android": {
     "modules": ["expo.modules.stt.SttModule"]
   }

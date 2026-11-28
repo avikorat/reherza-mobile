@@ -5,3 +5,5 @@ web-build/
 *.log
 .DS_Store
 DOCS/
+# iOS speech libraries, fetched by modules/stt/ios/ReherzaStt.podspec
+modules/stt/ios/Frameworks/

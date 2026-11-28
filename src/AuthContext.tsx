@@ -8,7 +8,9 @@ import React, {
 } from 'react';
 import { Auth, ApiError, loadToken, setToken } from './api';
 import { acceptedVersions } from './legal';
+import * as SecureStore from 'expo-secure-store';
 import { Cognito, CognitoError, canonicalEmail, cognitoConfigured } from './lib/cognito';
+import { setOfflineUser } from './lib/offline';
 import type { User } from './types';
 
 /** What `signUp` asks the caller to do next. */
@@ -56,8 +58,19 @@ const AuthContext = createContext<AuthContextValue>({
   signOut: async () => {},
 });
 
+// The signed-in account, kept beside the token so the app opens signed in with
+// no connection (its scripts and recordings are on the phone).
+const USER_KEY = 'reherza.user';
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUserState] = useState<User | null>(null);
+  // Set before any screen renders for this user: their saved data lives in
+  // their own folder (lib/offline).
+  const setUser = (u: User | null) => {
+    setOfflineUser(u?.id ?? null);
+    setUserState(u);
+    (u ? SecureStore.setItemAsync(USER_KEY, JSON.stringify(u)) : SecureStore.deleteItemAsync(USER_KEY)).catch(() => {});
+  };
   const [restoring, setRestoring] = useState(true);
   // Credentials for a sign-up awaiting its emailed code. Held in memory only —
   // never in navigation params, which React Navigation can serialise and
@@ -67,14 +80,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Restore the persisted JWT on launch and re-validate it with /auth/me.
   useEffect(() => {
     (async () => {
+      let token: string | null = null;
       try {
-        const token = await loadToken();
+        token = await loadToken();
         if (token) setUser(await Auth.me());
       } catch (e) {
         if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
           await setToken(null);
+          setUser(null);
+        } else if (token) {
+          // No connection: keep the token and open as the last signed-in user.
+          const saved = await SecureStore.getItemAsync(USER_KEY).catch(() => null);
+          try {
+            const u = saved ? (JSON.parse(saved) as User) : null;
+            if (u?.id) { setOfflineUser(u.id); setUserState(u); }
+          } catch { /* unreadable: sign in again */ }
         }
-        // Network failure: keep the token; the user can still retry later.
       } finally {
         setRestoring(false);
       }

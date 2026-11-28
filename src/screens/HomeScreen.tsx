@@ -18,6 +18,8 @@ import { useTheme } from '../ThemeContext';
 import { useAuth } from '../AuthContext';
 import { Dashboard, Feedback, Projects, Usage } from '../api';
 import { formatScriptTitle, isAllowanceFailure, spokenDialogueCount } from '../lib/format';
+import { useOffline } from '../lib/offline';
+import { syncScenes } from '../lib/sceneSync';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
 import type { Project, RootStackParamList, TabParamList, UsageInfo } from '../types';
 
@@ -46,6 +48,7 @@ export default function HomeScreen({ navigation }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [showAllAttention, setShowAllAttention] = useState(false);
+  const offline = useOffline();
 
   const load = useCallback(async () => {
     try {
@@ -53,6 +56,8 @@ export default function HomeScreen({ navigation }: Props) {
       const [p, u] = await Promise.all([Projects.list(), Usage.me().catch(() => null)]);
       setProjects(p);
       setUsage(u);
+      // Every scene here is saved on the phone for offline rehearsal.
+      void syncScenes(p);
       Dashboard.summary().then(setStats).catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load your scripts.');
@@ -128,7 +133,7 @@ export default function HomeScreen({ navigation }: Props) {
 
   const newScript = () =>
     newScriptDisabled
-      ? toast({ title: overLimit ? 'You are out of credits for this month' : 'Checking your credits…' })
+      ? toast({ title: offline ? 'Adding a script needs a connection' : overLimit ? 'You are out of credits for this month' : 'Checking your credits…' })
       : navigation.navigate('NewScript');
 
   const shownAttention = showAllAttention ? needsAttention : needsAttention.slice(0, 3);
@@ -159,6 +164,15 @@ export default function HomeScreen({ navigation }: Props) {
           </View>
           <GradientButton label="+ New Script" disabled={newScriptDisabled} onPress={newScript} style={newScriptDisabled ? { opacity: 0.6 } : undefined} />
         </View>
+
+        {offline ? (
+          <Card style={{ borderLeftWidth: 3, borderLeftColor: theme.warningFill }}>
+            <Text style={{ fontFamily: fonts.bold, fontSize: 13.5, color: theme.text }}>You're offline</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: theme.muted, marginTop: 4 }}>
+              Your scenes are saved on this phone, so you can keep rehearsing. Runs recorded offline stay on this phone and aren't analyzed.
+            </Text>
+          </Card>
+        ) : null}
 
         <UsageMeter usage={usage} />
 

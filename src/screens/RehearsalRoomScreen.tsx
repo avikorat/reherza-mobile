@@ -16,9 +16,10 @@ import {
   ApiError, Projects, Sessions, Speech, Storage, Tts, Usage, Voices, myCharacters, playableLines,
   type AnalyzeDeliveryBody, type PrepBatch,
 } from '../api';
-import {
-  cacheClip, clipKey, micPermission, putFile, type MicPermission, type RecordedAudio,
-} from '../lib/audio';
+import { micPermission, putFile, type MicPermission, type RecordedAudio } from '../lib/audio';
+import { clipIdOf, isOffline, localClips, mimeOfFile, saveClip, useOffline } from '../lib/offline';
+import { fileUri, saveRehearsal, updateRecording, type ClipInput } from '../lib/recordings';
+import { FALLBACK_VOICE } from '../lib/sceneSync';
 import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback, type ClipEnd, type MicHandle } from '../lib/engine';
 import { levelWindow } from '../lib/pcm';
 import { pickLocalEngine, releaseLocalStt, startLocalSession, type LocalSpeechSession } from '../lib/localStt';
@@ -40,10 +41,9 @@ type Props = NativeStackScreenProps<RootStackParamList, 'RehearsalRoom'>;
 
 type Phase = 'idle' | 'loading' | 'speaking' | 'my-turn' | 'paused' | 'error' | 'saving';
 
-const FALLBACK_VOICE = 'EXAVITQu4vr4xnSDxMaL';
 const DEMO_EMAIL = 'demo@reherza.com';
 
-interface AiClip { uri: string | null; mimeType: string; mock: boolean; base64: string }
+interface AiClip { uri: string | null; mimeType: string; mock: boolean }
 interface Capture {
   durationMs: number;
   longPauses: number;
@@ -102,6 +102,11 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   const micRef = useRef<MicPermission>('undetermined');
   const [prep, setPrep] = useState<{ done: number; total: number } | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
+  // No connection: the partner plays the voices saved on the phone, nothing is
+  // transcribed or analysed, and the run is kept on the phone only.
+  const offlineNow = useOffline();
+  const offlineRef = useRef(false);
+  const clipStore = useRef(new Map<string, string>());
 
   // ── Your turn ──
   const [listening, setListening] = useState(false);
@@ -255,6 +260,14 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     if (hit) return hit;
     const p = (async (): Promise<AiClip> => {
       const line = ls[idx];
+      // Keyed by what's voiced (voice, words, delivery): an edited line or a
+      // new voice never replays the old file.
+      const voiceId = voiceMap.current[line.speaker] || FALLBACK_VOICE;
+      const id = clipIdOf(line, voiceId);
+      const saved = clipStore.current.get(id);
+      if (saved) return { uri: saved, mimeType: mimeOfFile(saved), mock: false };
+      // Offline and never saved: a silent read.
+      if (offlineRef.current) return { uri: null, mimeType: '', mock: true };
       const res = await Tts.speak({
         ...ttsContext(ls, sq, s),
         voiceId: voiceMap.current[line.speaker] || FALLBACK_VOICE,
@@ -262,12 +275,10 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         sceneTitle: project?.title,
         projectId,
       });
-      // Keyed by content as well as line: an edited line or a new voice must
-      // not replay the old file.
-      const voiceId = voiceMap.current[line.speaker] || FALLBACK_VOICE;
-      const uri = res.mock ? null : await cacheClip(`${projectId}-${idx}-${clipKey(`${voiceId}|${line.text}`)}`, res.audioBase64, res.mimeType);
+      const uri = res.mock ? null : await saveClip(id, res.audioBase64, res.mimeType);
+      if (uri) clipStore.current.set(id, uri);
       if (res.mock && !mockShown.current) { mockShown.current = true; showToast({ title: 'Your scene partner is silent', description: 'The server sent placeholder audio instead of real voices (no voice key is set up on it), so those lines run as silent reads.', variant: 'destructive' }); }
-      return { uri, mimeType: res.mimeType, mock: Boolean(res.mock), base64: res.audioBase64 };
+      return { uri, mimeType: res.mimeType, mock: Boolean(res.mock) };
     })();
     prefetched.current.set(idx, p);
     p.catch(() => prefetched.current.delete(idx));
@@ -281,7 +292,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     // (Done Speaking only), exactly as the start card's notice promises.
     setMic(await askMicrophone());
     configureSession('rehearsal');
-    // Android with the on-device model downloaded: our own recognizer
+    // With the on-device models downloaded: our own recognizer
     // (Vosk for English, Whisper otherwise) for the run, fed only from your
     // lines' mic capture.
     // Otherwise the phone's recognizer, as before.
@@ -304,7 +315,18 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
 
     const ls = linesRef.current, sq = seqRef.current;
     const aiSteps = sq.map((_, s) => s).filter((s) => !ls[sq[s]].mine);
-    if (aiSteps.length) {
+    // Voices already saved on the phone play from there: nothing to prepare
+    // for them, online or off.
+    clipStore.current = await localClips();
+    // A previous run's silent reads (offline then) are not reused.
+    prefetched.current.clear();
+    const missing = aiSteps.filter((s) => {
+      const l = ls[sq[s]];
+      return !clipStore.current.has(clipIdOf(l, voiceMap.current[l.speaker] || FALLBACK_VOICE));
+    });
+    let offline = await isOffline();
+    offlineRef.current = offline;
+    if (missing.length && !offline) {
       setPrep({ done: 0, total: aiSteps.length });
       const batch = prepBatch(project, ls, sq);
       try {
@@ -326,7 +348,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
             await getAi(s);
           } catch (e) {
             if (!(e instanceof ApiError && e.status === 402)) throw e;
-            prefetched.current.set(sq[s], Promise.resolve({ uri: null, mimeType: '', mock: true, base64: '' }));
+            prefetched.current.set(sq[s], Promise.resolve({ uri: null, mimeType: '', mock: true }));
           }
           done += 1;
           if (aliveRef.current) setPrep({ done, total: aiSteps.length });
@@ -335,7 +357,10 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         if (!aliveRef.current) return;
         setPrep(null);
         const body = e instanceof ApiError ? (e.body as { code?: string; error?: string; billingLocked?: boolean } | null) : null;
-        if ((e instanceof ApiError && e.status === 402) || body?.code === 'insufficient_voice_allowance') {
+        if (e instanceof ApiError && e.status === 0) {
+          // The server can't be reached: run on what's saved on the phone.
+          offline = true;
+        } else if ((e instanceof ApiError && e.status === 402) || body?.code === 'insufficient_voice_allowance') {
           // Out of credits: block with the server's own wording (trial accounts
           // get their contact-your-administrator message from it).
           setBlocked({
@@ -347,17 +372,30 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           // blocking here is what left users stuck with no way to retry.
           showToast({ title: 'AI voices could not be prepared', description: 'Check your connection and tap Start Scene to try again.', variant: 'destructive' });
         }
-        return;
+        if (!offline) return;
       }
       setPrep(null);
     }
 
-    try {
-      const s = await Sessions.create(projectId);
-      sessionIdRef.current = s.id;
-    } catch (e) {
-      Alert.alert('Could not start a session', e instanceof Error ? e.message : 'Unknown error');
-      return;
+    sessionIdRef.current = null;
+    if (!offline) {
+      try {
+        const s = await Sessions.create(projectId);
+        sessionIdRef.current = s.id;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 0)) {
+          Alert.alert('Could not start a session', e instanceof Error ? e.message : 'Unknown error');
+          return;
+        }
+        offline = true;
+      }
+    }
+    offlineRef.current = offline;
+    if (offline) {
+      const n = missing.filter((s) => !prefetched.current.has(sq[s])).length;
+      showToast(n
+        ? { title: 'Rehearsing offline', description: `${n} partner ${n === 1 ? 'line isn’t' : 'lines aren’t'} saved on this phone yet and will play as silent reads. This run stays on your phone and isn't analyzed.` }
+        : { title: 'Rehearsing offline', description: "This run stays on your phone and isn't analyzed." });
     }
 
     // The recognizer warms up during the count-in, so your first line is
@@ -395,7 +433,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           limitShown.current = true;
           showToast({ title: 'AI voice paused', description: e.message || 'Monthly usage limit reached.', variant: 'destructive' });
         }
-        ai = { uri: null, mimeType: '', mock: true, base64: '' };
+        ai = { uri: null, mimeType: '', mock: true };
       } else {
         setErrorMsg(e instanceof Error ? e.message : 'Voice generation failed. Please try again shortly.');
         setPhaseBoth('error');
@@ -561,7 +599,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     let audio: RecordedAudio | null = null;
     if (file && file.bytes >= 3000) {
       try {
-        audio = { ...file, base64: await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 }), mimeType: 'audio/mp4' };
+        // The bytes are only needed for transcription and analysis, never offline.
+        const base64 = offlineRef.current ? '' : await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+        audio = { ...file, base64, mimeType: 'audio/mp4' };
       } catch (err) {
         diag('mic.file_unreadable', { run: runIdRef.current, line: idx, message: err instanceof Error ? err.message : String(err) });
       }
@@ -572,7 +612,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       timeToFirstSpeechMs: e.firstSpeechAt != null ? Math.max(0, e.firstSpeechAt - recordStartAt.current) : 0,
       audio,
     });
-    if (audio) {
+    if (audio && !offlineRef.current) {
       pendingTranscripts.current.set(
         idx,
         Speech.transcribe({
@@ -711,6 +751,30 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     await halt();
     const ls = linesRef.current;
 
+    // Every run is kept on the phone first, online or not, so it can be played
+    // back from History → On this phone whatever happens after.
+    setSaveStatus({ text: 'Saving your recording…' });
+    const order = seqRef.current.filter((idx) => played.current.has(idx));
+    const inputs: ClipInput[] = [];
+    for (const idx of order) {
+      const line = ls[idx];
+      const uri = line.mine ? captures.current.get(idx)?.audio?.uri : (await prefetched.current.get(idx)?.catch(() => null))?.uri;
+      if (uri) inputs.push({ lineIndex: idx, speaker: line.speaker, role: line.mine ? 'user' : 'ai', text: line.text, uri, mimeType: mimeOfFile(uri) });
+    }
+    const kept = await saveRehearsal(
+      { projectId, title: project?.title ?? '', durationSeconds: Math.round((Date.now() - startTimeRef.current) / 1000), offline: offlineRef.current },
+      inputs
+    ).catch(() => null);
+    // Where each clip is now: your lines were moved in.
+    const clipUri = new Map(inputs.map((c) => [c.lineIndex, c.uri]));
+    kept?.clips?.forEach((c) => clipUri.set(c.lineIndex, fileUri(kept, c.file)));
+    if (offlineRef.current) {
+      showToast(kept ? { title: 'Saved on this phone', description: "Runs recorded offline aren't analyzed." } : { title: 'Nothing was recorded in this run' });
+      if (kept) navigation.replace('DeviceRecordings', { open: kept.id });
+      else navigation.goBack();
+      return;
+    }
+
     const transcripts = new Map<number, TranscriptResult | null>();
     await Promise.all([...pendingTranscripts.current].map(async ([idx, p]) => transcripts.set(idx, await p)));
 
@@ -822,21 +886,15 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     // Upload the performed clips so the results page can replay the scene.
     if (user?.email !== DEMO_EMAIL) {
       setSaveStatus({ text: 'Saving your recording…' });
-      const order = seqRef.current.filter((idx) => played.current.has(idx));
       const clips: RecordingClip[] = [];
       await pool(order, 4, async (idx) => {
         const line = ls[idx];
-        let uri: string | null = null, mime = '', bytes = 0;
-        if (line.mine) {
-          const a = captures.current.get(idx)?.audio;
-          if (a) { uri = a.uri; mime = a.mimeType; bytes = a.bytes; }
-        } else {
-          const ai = await prefetched.current.get(idx)?.catch(() => null);
-          if (ai?.uri) { uri = ai.uri; mime = ai.mimeType; bytes = Math.floor((ai.base64.length * 3) / 4); }
-        }
+        const uri = clipUri.get(idx);
         if (!uri) return;
         try {
-          const contentType = mime.split(';')[0];
+          const info = await FileSystem.getInfoAsync(uri);
+          const bytes = info.exists ? info.size ?? 0 : 0;
+          const contentType = mimeOfFile(uri);
           const ext = contentType.includes('wav') ? 'wav' : contentType.includes('mp4') ? 'm4a' : 'mp3';
           const ticket = await Storage.requestUploadUrl(`line-${idx}-${line.mine ? 'user' : 'ai'}.${ext}`, bytes, contentType);
           if (await putFile(ticket.uploadURL, uri, ticket.metadata?.contentType ?? contentType)) {
@@ -852,9 +910,10 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     try {
       if (!sid) throw new Error('No session');
       await Sessions.update(projectId, sid, { completedLines: feedback.linesCompleted, redoCount: redoRef.current, duration: feedback.durationSeconds, feedback });
+      if (kept) await updateRecording(kept, { sessionId: sid }).catch(() => {});
       navigation.replace('SessionResults', { projectId, sessionId: sid });
     } catch (e) {
-      Alert.alert('Could not save the session', e instanceof Error ? e.message : 'Unknown error', [
+      Alert.alert('Could not save the session', `${e instanceof Error ? e.message : 'Unknown error'}${kept ? '\n\nThe recording is kept on this phone, under History → On this phone.' : ''}`, [
         { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Main' }] }) },
       ]);
     }
@@ -952,6 +1011,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
             manual={micState === 'denied'}
             micState={micState}
             overLimit={overLimit}
+            offline={offlineNow}
             onStart={() => void handleStart()}
             onUpgrade={() => navigation.navigate('Billing')}
             onOpenSettings={() => void openSettingsForPermission('microphone')}
@@ -1116,9 +1176,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
 // ── Pieces ──────────────────────────────────────────────────────────────
 type T = ReturnType<typeof useTheme>['theme'];
 
-function StartCard({ theme, title, chars, count, isFocus, ready, blocked, manual, micState, overLimit, onStart, onUpgrade, onOpenSettings }: {
+function StartCard({ theme, title, chars, count, isFocus, ready, blocked, manual, micState, overLimit, offline, onStart, onUpgrade, onOpenSettings }: {
   theme: T; title: string; chars: string[]; count: number; isFocus: boolean; ready: boolean;
-  blocked: { message: string; billingLocked?: boolean } | null; manual: boolean; micState: MicPermission; overLimit: boolean;
+  blocked: { message: string; billingLocked?: boolean } | null; manual: boolean; micState: MicPermission; overLimit: boolean; offline: boolean;
   onStart: () => void; onUpgrade: () => void; onOpenSettings: () => void;
 }) {
   return (
@@ -1132,7 +1192,10 @@ function StartCard({ theme, title, chars, count, isFocus, ready, blocked, manual
       {micState === 'denied' && !blocked ? (
         <Notice theme={theme} text='Mic access is blocked, so auto-advance and scoring are off. Rehearse manually by tapping "Done Speaking" after each line, or' link="turn it on in Settings." onLink={onOpenSettings} />
       ) : null}
-      {overLimit && !blocked ? (
+      {offline ? (
+        <Notice theme={theme} text="You're offline. Your partner plays the voices saved on this phone, and this run stays on your phone with no analysis." />
+      ) : null}
+      {overLimit && !blocked && !offline ? (
         <Notice theme={theme} text="You've used all of this month's credits. You can still rehearse with cached voices." link="View usage" onLink={onUpgrade} />
       ) : null}
       {blocked ? (

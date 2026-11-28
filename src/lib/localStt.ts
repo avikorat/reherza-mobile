@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Network from 'expo-network';
 import Stt, { type SttEngine, type SttText } from '../../modules/stt';
@@ -6,8 +7,9 @@ import { lineGrammar, looksEnglish } from './rehearsal';
 import { applyUtterance, emptyUtterances, lineText } from './transcript';
 import type { SpeechSession } from './speech';
 
-// On-device speech recognition we run ourselves, on Android (modules/stt),
-// fed the engine's own mic frames. See docs/Speech Recognition and Cue Timing.
+// On-device speech recognition we run ourselves, on Android and iOS
+// (modules/stt, the same engines on both), fed the engine's own mic frames.
+// See docs/Speech Recognition and Cue Timing.
 //
 // Engines, in order:
 //  1. Vosk, English: each of your lines gets a recognizer limited to its words,
@@ -17,9 +19,12 @@ import type { SpeechSession } from './speech';
 //  3. The phone's recognizer (lib/speech), when neither is ready.
 // Silero VAD runs alongside either engine and tells the scene when the actor
 // is speaking, in place of the loudness gate.
-// iOS keeps Apple's on-device recognizer; the native module is Android-only.
 
-const ROOT = `${FileSystem.documentDirectory}stt/`;
+// iOS: Library/Caches, which isn't backed up to iCloud (Apple's rule for
+// content that can be downloaded again). If iOS clears it when storage runs
+// low, the models download again on Wi-Fi and the phone's recognizer covers
+// until then.
+const ROOT = `${Platform.OS === 'ios' ? FileSystem.cacheDirectory : FileSystem.documentDirectory}stt/`;
 const nativePath = (uri: string) => uri.replace(/^file:\/\//, '').replace(/\/$/, '');
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 

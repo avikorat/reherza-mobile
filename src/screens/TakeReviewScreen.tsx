@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
@@ -10,18 +9,24 @@ import { HeaderAction } from '../components/Bits';
 import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
 import { useTheme } from '../ThemeContext';
-import { Storage, SelfTapes, ApiError } from '../api';
+import { ApiError } from '../api';
+import { useOffline } from '../lib/offline';
+import { getRecording, updateRecording, uploadTake, type DeviceRecording } from '../lib/recordings';
 import { useToast } from '../components/Toast';
 import { fonts, radii, palette, stageSurfaces, PRESS_OPACITY } from '../theme';
 import type { RootStackParamList } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'TakeReview'>;
 
-// Review a recorded self-tape, then upload it:
-// POST /storage/uploads/request-url → PUT the bytes → POST /projects/:id/selftapes.
+// Review a recorded self-tape. It is already kept on the phone (Studio saves
+// it there first, see lib/recordings); Save also puts it in the account.
 export default function TakeReviewScreen({ navigation, route }: Props) {
   const { theme } = useTheme();
-  const { id: projectId, uri, durationMs } = route.params;
+  const { id: projectId, uri, durationMs, recordingId } = route.params;
+  const kept = !!recordingId;
+  const offline = useOffline();
+  const rec = useRef<DeviceRecording | null>(null);
+  useEffect(() => { if (recordingId) void getRecording(recordingId).then((r) => { rec.current = r; }); }, [recordingId]);
   const player = useVideoPlayer(uri ? { uri } : null);
   const [playing, setPlaying] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -48,9 +53,10 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
 
   const toast = useToast();
 
-  // An unsaved take lives only on this device, so leaving or re-shooting asks.
+  // A take that couldn't be kept on the phone lives only in this screen, so
+  // leaving or re-shooting asks.
   const guard = (where: 'exit' | 'new-take', go: () => void) => {
-    if (saved) { go(); return; }
+    if (saved || kept) { go(); return; }
     Alert.alert("This take isn't saved yet", `It's only on this device. ${where === 'exit' ? 'Leaving now' : 'Recording another take'} will discard it.`, [
       { text: 'Discard it', style: 'destructive', onPress: go },
       { text: 'Go back', style: 'cancel' },
@@ -68,24 +74,9 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
     }
     setSaving(true);
     try {
-      const info = await FileSystem.getInfoAsync(uri);
-      const size = info.exists && 'size' in info ? info.size : 0;
-      const name = uri.split('/').pop() || `take.${mimeType === 'video/quicktime' ? 'mov' : 'mp4'}`;
-      const { uploadURL, objectPath } = await Storage.requestUploadUrl(name, size, mimeType);
-      const res = await FileSystem.uploadAsync(uploadURL, uri, {
-        httpMethod: 'PUT',
-        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-        headers: { 'Content-Type': mimeType },
-      });
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(`Upload failed (${res.status})`);
-      }
-      await SelfTapes.create(projectId, {
-        objectPath,
-        mimeType,
-        durationMs: durationMs || secs * 1000,
-        watermarkBurnedIn: false,
-      });
+      await uploadTake({ projectId, uri, mimeType, durationMs: durationMs || secs * 1000 });
+      if (recordingId) rec.current ??= await getRecording(recordingId);
+      if (rec.current) rec.current = await updateRecording(rec.current, { uploaded: true }).catch(() => rec.current);
       setSaved(true);
       toast({ title: 'Take saved', description: "Saved to your account. It'll be here next time, on any device." });
     } catch (e) {
@@ -135,10 +126,14 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
       {/* Save state first, stated plainly — as on the web. */}
       <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: saved ? theme.success : theme.muted, textAlign: 'center', marginTop: 14 }}>
         {saved
-          ? '✓ Saved to your account — available next time, on any device.'
+          ? `✓ Saved to your account${kept ? ', and kept on this phone' : ''} — available next time, on any device.`
           : saving
             ? 'Saving to your account…'
-            : 'Not saved yet — this take is only on this device until you save it.'}
+            : kept
+              ? offline
+                ? "Kept on this phone. You're offline: save it to your account from History → On this phone once you're back online."
+                : 'Kept on this phone. Save it to your account to have it on any device too.'
+              : 'Not saved yet — this take is only on this device until you save it.'}
       </Text>
 
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 16, marginBottom: 12 }}>
@@ -153,7 +148,7 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
           </Text>
         </View>
       ) : (
-        <GradientButton label={saved ? '✓ Saved' : 'Save take'} disabled={saved} onPress={() => void save()} style={[{ marginBottom: 8 }, saved && { opacity: 0.7 }]} />
+        <GradientButton label={saved ? '✓ Saved' : kept ? 'Save to account' : 'Save take'} disabled={saved || offline} onPress={() => void save()} style={[{ marginBottom: 8 }, (saved || offline) && { opacity: 0.7 }]} />
       )}
     </Screen>
   );

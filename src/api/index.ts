@@ -4,6 +4,7 @@ import { api, ApiError } from './client';
 import { prepareVoices } from '../lib/prepareVoices';
 import { splitCue } from '../lib/rehearsal';
 import { API_URL } from '../config';
+import { cached } from '../lib/offline';
 import type {
   CreditStatus,
   DeliveryAnalysis,
@@ -69,9 +70,11 @@ export const Contact = {
 };
 
 // ── Projects / scripts ─────────────────────────────────────────────────
+// Scripts and their voices are read through `cached`: with no connection the
+// last copy saved on the phone is returned, so saved scenes still open.
 export const Projects = {
-  list: () => api<Project[]>('/projects'),
-  get: (id: string) => api<Project>(`/projects/${id}`),
+  list: () => cached('projects', () => api<Project[]>('/projects')),
+  get: (id: string) => cached(`project-${id}`, () => api<Project>(`/projects/${id}`)),
   create: (title: string, rawScript: string) =>
     api<Project>('/projects', { method: 'POST', body: { title, rawScript } }),
   importText: (title: string, rawScript: string) =>
@@ -125,7 +128,7 @@ export const DemoScenes = {
 // ── Voices & TTS ───────────────────────────────────────────────────────
 export const Voices = {
   available: () => api<Voice[]>('/voices/available'),
-  forProject: (projectId: string) => api<VoiceAssignment[]>(`/projects/${projectId}/voices`),
+  forProject: (projectId: string) => cached(`voices-${projectId}`, () => api<VoiceAssignment[]>(`/projects/${projectId}/voices`)),
   /** What re-voicing this speaker costs. `milli` 0 = free. */
   changePrice: (projectId: string, speaker: string) =>
     api<{ milli: number; isFirstPick: boolean; currentVoiceId: string | null }>(

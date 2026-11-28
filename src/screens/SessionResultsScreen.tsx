@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Share } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { Feather } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
+import ScenePlayer from '../components/ScenePlayer';
 import Card from '../components/Card';
 import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
@@ -16,7 +16,7 @@ import { useToast } from '../components/Toast';
 import { scoreFill, scoreLabel, scoreText } from '../lib/scoreColors';
 import { DELIVERY_PARAMS, paramLabel, wordDiff } from '../lib/rehearsal';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
-import type { LineResult, RecordingClip, RootStackParamList, Session, SessionCoaching, UsageInfo } from '../types';
+import type { LineResult, RootStackParamList, Session, SessionCoaching, UsageInfo } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SessionResults'>;
 type T = ReturnType<typeof useTheme>['theme'];
@@ -182,8 +182,9 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
 
         {fb.recording?.clips?.length ? (
           <ScenePlayer
-            theme={theme}
             clips={fb.recording.clips}
+            sourceOf={(c) => { const token = getToken(); return { uri: Storage.objectUrl(c.objectPath), headers: token ? { Authorization: `Bearer ${token}` } : undefined }; }}
+            note="Saved recordings stay in your History until you delete them, and every run is also kept on this phone (History → On this phone)."
             title={projectTitle}
             onDelete={() =>
               Alert.alert('Delete recording?', 'The audio of this run is deleted. Your score and notes stay.', [
@@ -454,102 +455,6 @@ function LineCard({ theme, line }: { theme: T; line: LineResult }) {
   );
 }
 
-// Plays the saved clips in performance order, straight from private storage.
-function ScenePlayer({ theme, clips, title, onDelete }: { theme: T; clips: RecordingClip[]; title?: string; onDelete: () => void }) {
-  const [i, setI] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const player = useRef<AudioPlayer | null>(null);
-  const iRef = useRef(0);
-
-  const unload = () => {
-    const p = player.current;
-    player.current = null;
-    if (p) { try { p.pause(); } catch {} try { p.remove(); } catch {} }
-  };
-  useEffect(() => unload, []);
-
-  const playAt = async (n: number) => {
-    unload();
-    if (n >= clips.length) { setPlaying(false); setI(0); iRef.current = 0; return; }
-    iRef.current = n;
-    setI(n);
-    setPlaying(true);
-    try {
-      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
-      const token = getToken();
-      const p = createAudioPlayer(
-        { uri: Storage.objectUrl(clips[n].objectPath), headers: token ? { Authorization: `Bearer ${token}` } : undefined },
-        { updateInterval: 250 }
-      );
-      player.current = p;
-      p.addListener('playbackStatusUpdate', (st) => {
-        if (player.current !== p) return;
-        if (st.didJustFinish || st.error) void playAt(iRef.current + 1);
-      });
-      p.play();
-    } catch {
-      void playAt(n + 1);
-    }
-  };
-
-  const toggle = async () => {
-    const p = player.current;
-    if (!p) return playAt(i);
-    if (p.playing) { p.pause(); setPlaying(false); }
-    else { p.play(); setPlaying(true); }
-  };
-
-  const clipTag = (c: RecordingClip) => (c.role === 'user' ? 'You' : `${c.speaker} · AI`);
-
-  return (
-    <Card>
-      <View style={styles.rowBetween}>
-        <Text style={[styles.eyebrow, { color: theme.muted }]}>Replay the scene</Text>
-        <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted }}>{i + 1} / {clips.length}</Text>
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 12 }}>
-        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void toggle()} style={[styles.playBtn, { backgroundColor: theme.accent }]} accessibilityLabel={playing ? 'Pause' : 'Play'}>
-          <Feather name={playing ? 'pause' : 'play'} size={20} color="#fff" style={playing ? undefined : { marginLeft: 3 }} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: clips[i].role === 'user' ? theme.tpYou : theme.tpPartner }}>{clipTag(clips[i])}</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: theme.muted }} numberOfLines={2}>“{clips[i].text}”</Text>
-        </View>
-      </View>
-      <View style={{ marginTop: 12, maxHeight: 200 }}>
-        <ScrollView nestedScrollEnabled>
-          {clips.map((c, n) => (
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} key={`${c.lineIndex}-${n}`} onPress={() => void playAt(n)} style={[styles.clipRow, n === i && { backgroundColor: theme.accentBg }]}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: c.role === 'user' ? theme.tpYou : theme.tpPartner, width: 78 }} numberOfLines={1}>{clipTag(c)}</Text>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.text, flex: 1 }} numberOfLines={1}>{c.text}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
-      <Text style={{ fontFamily: fonts.regular, fontSize: 11, lineHeight: 16, color: theme.muted, marginTop: 10 }}>
-        Saved recordings stay in your <Text style={{ fontFamily: fonts.semibold, color: theme.text }}>History</Text> until you delete them. Download to keep a copy on your device.
-      </Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
-        <TouchableOpacity activeOpacity={PRESS_OPACITY}
-          accessibilityRole="button"
-          style={{ minHeight: 44, justifyContent: 'center' }}
-          onPress={() => {
-            // The web's buildScriptText: the scene as it was performed.
-            const header = title ? `${title}\n${'='.repeat(title.length)}\n\n` : '';
-            const body = clips.map((c) => `${c.role === 'user' ? `${c.speaker} (You)` : c.speaker}: ${c.text}`).join('\n\n');
-            void Share.share({ title: title || 'Reherza scene', message: `${header}${body}\n` });
-          }}
-        >
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.accent }}>📄 Download script</Text>
-        </TouchableOpacity>
-        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onDelete} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.destructive }}>Delete recording</Text>
-        </TouchableOpacity>
-      </View>
-    </Card>
-  );
-}
-
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingVertical: 8 },
   eyebrow: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase' },
@@ -561,6 +466,4 @@ const styles = StyleSheet.create({
   box: { borderRadius: radii.tile, padding: 12, marginTop: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 },
   chip: { flexDirection: 'row', borderRadius: radii.pill, paddingHorizontal: 9, paddingVertical: 4 },
-  playBtn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  clipRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 8, borderRadius: radii.control },
 });

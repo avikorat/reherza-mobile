@@ -385,10 +385,13 @@ export type RootStackParamList = {
   SessionResults: { projectId: string; sessionId: string };
   /** `countdown` (seconds, 0 = off) comes from the Self tape sheet. */
   Studio: { id?: string; countdown?: number } | undefined;
-  TakeReview: { id?: string; uri: string; durationMs: number };
+  /** `recordingId`: the take as kept on this phone (lib/recordings). */
+  TakeReview: { id?: string; uri: string; durationMs: number; recordingId?: string };
   Billing: undefined;
   /** The web's /history/:id — one script's rehearsals and self-tapes. */
   HistoryScript: { id: string };
+  /** Recordings kept on this phone; `open` expands one on arrival. */
+  DeviceRecordings: { open?: string } | undefined;
   /** `source: 'prompt'` when opened from the once-per-user prompt. */
   Feedback: { source?: 'prompt' | 'manual' } | undefined;
   Contact: undefined;
