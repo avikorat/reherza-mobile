@@ -123,8 +123,9 @@ const MAX_RESTARTS = 4;
 let session = 0;
 
 export interface LineHandlers {
-  /** The whole transcript so far, each time it changes. */
-  onTranscript: (text: string) => void;
+  /** The whole transcript so far, each time it changes. `final`: the
+   *  recognizer closed a segment, i.e. it has already heard a pause. */
+  onTranscript: (text: string, final?: boolean) => void;
   /** Once, if recognition can't run for this line. */
   onFail: () => void;
   /** The input level in dB, ~every 100 ms, when asked for. */
@@ -304,10 +305,11 @@ export function startSpeechSession(opts: {
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const restarts: number[] = [];
-  const emit = () => {
+  const emit = (final = false) => {
     if (!line) return;
     const text = lineText(t, base);
-    if (text !== last) { last = text; line.onTranscript(text); }
+    // A final is passed on even when its text matches the last partial.
+    if (text !== last || (final && text)) { last = text; line.onTranscript(text, final); }
   };
   const subs = [
     ExpoSpeechRecognitionModule.addListener('start', () => {
@@ -320,7 +322,7 @@ export function startSpeechSession(opts: {
       if (!live()) return;
       t = applyResult(t, e.results[0]?.transcript ?? '', !!e.isFinal);
       if (line) diag('stt.result', { ...tag, final: !!e.isFinal, words: lineText(t, base).split(/\s+/).filter(Boolean).length });
-      emit();
+      emit(!!e.isFinal);
     }),
     ExpoSpeechRecognitionModule.addListener('volumechange', (e) => { if (live() && line?.onVolume) line.onVolume(volumeToDb(e.value)); }),
     ExpoSpeechRecognitionModule.addListener('error', (e) => {

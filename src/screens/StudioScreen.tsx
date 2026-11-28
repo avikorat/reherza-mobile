@@ -568,7 +568,7 @@ export default function StudioScreen({ navigation, route }: Props) {
     const turn = new LineTurn(text, expected, STUDIO_PATIENT_MS, gate, { cueAfter: lineObj.cueAfter, beat: hasBeat(lineObj) });
     // Every turn end says why (level / words-quiet / cue / stall) and how much
     // of the line was heard, so the logs show exactly where any delay came from.
-    const finish = (by: 'level' | 'quiet' | 'cue' | 'stall') => {
+    const finish = (by: 'level' | 'final' | 'quiet' | 'cue' | 'stall') => {
       if (!live()) return;
       diag('turn.end', { ...tag, by, ...turn.stats() });
       advance(s);
@@ -583,12 +583,15 @@ export default function StudioScreen({ navigation, route }: Props) {
     const QUIET_WEAK_MS = 1500;
     const QUIET_ANY_MS = 2500;
     // A recognition result: follow the words, and a [CUE] reached ends the line now.
-    const onWords = (t: string) => {
+    // A final result closes a segment only after the recognizer has heard a
+    // pause, so with the ending already heard there is nothing left to wait for.
+    const onWords = (t: string, final = false) => {
       if (!live()) return;
       lastActivity = Date.now();
       const cued = turn.transcript(t);
       spoken.set(followProgress(text, t, spoken.get()));
       if (cued) { finish('cue'); return; }
+      if (final && turn.reachedEnd()) { finish('final'); return; }
       const delay = turn.reachedEnd() ? QUIET_AFTER_END_MS : turn.coverage >= 0.75 ? QUIET_WEAK_MS : turn.coverage > 0 ? QUIET_ANY_MS : 0;
       if (delay) {
         clearTimeout(quiet);
