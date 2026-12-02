@@ -1,9 +1,14 @@
 // One runnable check for the Studio's take state machine and teleprompter
 // placement: `node dev/check-studio.ts`.
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { crc32 as nodeCrc32 } from 'node:zlib';
+import { crc32, zipStore } from '../src/lib/zip.ts';
 import { initialTake, reduceTake, takeControls, type Take, type TakeEvent } from '../src/lib/takeMachine.ts';
 import { readClipStatus, stallVerdict } from '../src/lib/clipWatch.ts';
-import { base64Bytes, decodeBase64, encodeBase64, inspectAudio, parseWav } from '../src/lib/audioFormat.ts';
+import { base64Bytes, decodeBase64, encodeBase64, inspectAudio, parseWav, wavFromPcm } from '../src/lib/audioFormat.ts';
 import { prepareVoices } from '../src/lib/prepareVoices.ts';
 import { applyResult, applyUtterance, baselineOf, commitInterim, emptyTranscript, emptyUtterances, lineText, type UtteranceState } from '../src/lib/transcript.ts';
 import { leadingSilenceSeconds, levelWindow, rmsDb } from '../src/lib/pcm.ts';
@@ -149,6 +154,14 @@ assert.equal(stallVerdict(false, false), 'interrupted', 'app in the background â
   assert.equal(inspectAudio(Buffer.from([0xff, 0xfb, 0x90, 0x64, 1, 2]).toString('base64')).container, 'mp3');
   assert.equal(inspectAudio(Buffer.from('OggS\x00\x02rest').toString('base64')).container, 'ogg');
   assert.equal(parseWav(new Uint8Array(Buffer.from('not audio'))), null);
+  // The mic's backup copy of a line (engine.ts): a WAV native players and the server read.
+  const backup = wavFromPcm([new Float32Array([0, 0.5, -1]), new Float32Array([2])], 16000);
+  assert.deepEqual(parseWav(backup), { format: 1, channels: 1, sampleRate: 16000, bitsPerSample: 16, riffSize: 44, dataOffset: 44, dataSize: 8 });
+  assert.deepEqual([...new Int16Array(backup.buffer.slice(44))], [0, 16384, -32767, 32767], 'samples in order, clamped');
+  assert.equal(inspectAudio(encodeBase64(backup)).container, 'wav');
+  // Base64 across chunk boundaries matches Node's own encoder.
+  const big = new Uint8Array(40000).map((_, i) => (i * 37) & 255);
+  for (const n of [0, 1, 2, 3, 12287, 12288, 12289, 40000]) assert.equal(encodeBase64(big.subarray(0, n)), Buffer.from(big.subarray(0, n)).toString('base64'), `base64 of ${n} bytes`);
 }
 // Voice preparation (the web's loop): wait for the whole batch, then return.
 {
@@ -169,7 +182,10 @@ assert.equal(stallVerdict(false, false), 'interrupted', 'app in the background â
   assert.equal(ok.ready, true, 'waits through in-progress and a busy round until ready');
   assert.deepEqual(waits, [750, 4000], 'waits when progress stalls and when busy');
 
-  await assert.rejects(prepareVoices(server([busy]), deps), /busy/, 'busy on the first round is a real failure');
+  waits.length = 0;
+  const late = await prepareVoices(server([busy, busy, { ready: true, total: 4, generated: 4, cached: 0 }]), deps);
+  assert.equal(late.ready, true, 'a busy first round (the server at capacity) is waited out');
+  assert.deepEqual(waits, [4000, 4000]);
   await assert.rejects(prepareVoices(server([inProgress(0), busy, busy, busy, busy]), deps), /busy/, 'at most three busy retries');
   await assert.rejects(
     prepareVoices(server([{ ready: false, code: 'insufficient_voice_allowance', error: 'Out of credits' }]), deps),
@@ -239,5 +255,22 @@ assert.equal(stallVerdict(false, false), 'interrupted', 'app in the background â
   s = step(s, 'c', 'all', false);
   s = step(s, 'd', 'night', false);                       // a new one before 'c' was marked complete
   assert.equal(lineText(s.t, b2), 'home all night', 'the earlier utterance is kept when a new one starts');
+}
+// Self-Tape on iOS needs the expo-camera patch (patches/, applied by
+// postinstall): without it the camera takes the mic from the recognizer.
+assert.match(
+  readFileSync(new URL('../node_modules/expo-camera/ios/Current/CameraSessionManager.swift', import.meta.url), 'utf8'),
+  /automaticallyConfiguresApplicationAudioSession = false/,
+  'expo-camera patch missing: run `npx patch-package` (installs apply it via postinstall)'
+);
+// The diagnostics bundle (lib/zip): a zip that unzip accepts, holding the files as given.
+{
+  const data = new Uint8Array(70000).map((_, i) => (i * 131) & 255);
+  assert.equal(crc32(data), nodeCrc32(data), 'crc32 matches zlib');
+  const zip = zipStore([{ name: 'diag.log', data: new TextEncoder().encode('{"event":"x"}') }, { name: 'audio/1-line.wav', data }]);
+  const file = `${mkdtempSync(`${tmpdir()}/rz-zip-`)}/b.zip`;
+  writeFileSync(file, zip);
+  assert.match(execFileSync('unzip', ['-t', file]).toString(), /No errors detected/);
+  assert.deepEqual(new Uint8Array(execFileSync('unzip', ['-p', file, 'audio/1-line.wav'])), data, 'audio comes back byte for byte');
 }
 console.log('studio helpers ok');

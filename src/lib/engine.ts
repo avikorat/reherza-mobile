@@ -2,7 +2,10 @@ import {
   AudioContext, AudioManager, AudioRecorder, decodeAudioData, FileDirectory, FileFormat, FilePreset,
   type AudioBuffer, type AudioBufferSourceNode,
 } from 'react-native-audio-api';
-import { diag, type DiagFields } from './diag';
+import { diag, diagAudio, type DiagFields } from './diag';
+import { Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system/legacy';
+import { encodeBase64, wavFromPcm } from './audioFormat';
 import { leadingSilenceSeconds } from './pcm';
 
 // The scene's audio engine: partner playback and mic capture on one native
@@ -41,6 +44,13 @@ export function configureSession(mode: 'rehearsal' | 'selftape'): void {
   } catch (e) {
     diag('engine.session_failed', { message: e instanceof Error ? e.message : String(e) });
   }
+}
+
+/** iOS: activate the configured session now, before a camera that records
+ *  with it opens (expo-camera no longer configures the session itself). */
+export function activateSession(): void {
+  if (Platform.OS !== 'ios') return;
+  AudioManager.setAudioSessionActivity(true).catch((e: unknown) => diag('engine.activate_failed', { message: e instanceof Error ? e.message : String(e) }));
 }
 
 // ── Playback ─────────────────────────────────────────────────────────────
@@ -158,23 +168,35 @@ let micBusy: Promise<unknown> = Promise.resolve();
  * clip). One recorder is reused: creating one per line is slow, and a new
  * capture waits for the previous one to have fully stopped.
  */
+// iOS: each of your lines is written by the app itself, as WAV, from the same
+// frames the recognizer hears. The recorder's own M4A came back with no
+// usable audio on iPhones (rehearsals kept none of the actor's lines) while
+// recognition, fed from those frames, worked. Android keeps the recorder's
+// M4A (4x smaller), with the WAV as its backup if that file comes back empty.
+const OWN_FILE = Platform.OS === 'ios';
+
 export async function startMic(onFrame: (samples: Float32Array, sampleRate: number) => void, fileName?: string): Promise<MicHandle> {
   await micBusy;
   watchInterruptions();
   recorder ??= new AudioRecorder();
   const r = recorder;
-  if (fileName) {
+  if (fileName && !OWN_FILE) {
     r.enableFileOutput({ format: FileFormat.M4A, preset: FilePreset.Medium, directory: FileDirectory.Cache, fileName, channelCount: 1 });
   } else {
     await r.disableFileOutput();
   }
+  // The line's audio, kept in memory while it's said.
+  const pcm: Float32Array[] = [];
+  let pcmRate = MIC_SAMPLE_RATE;
   const ok = r.onAudioReady({ sampleRate: MIC_SAMPLE_RATE, bufferLength: FRAME_SAMPLES, channelCount: 1 }, (e) => {
-    onFrame(e.buffer.getChannelData(0), e.buffer.sampleRate);
+    const samples = e.buffer.getChannelData(0);
+    if (fileName) { pcm.push(samples.slice()); pcmRate = e.buffer.sampleRate; }
+    onFrame(samples, e.buffer.sampleRate);
   });
   if (ok.status !== 'success') throw new Error(`mic-callback: ${ok.message ?? ok.status}`);
   const started = await r.start();
   if (started.status !== 'success') { r.clearOnAudioReady(); throw new Error(`mic-start: ${started.message ?? started.status}`); }
-  diag('mic.started', { file: !!fileName });
+  diag('mic.started', { file: !!fileName, own: OWN_FILE });
   let stopped = false;
   return {
     stop: () => {
@@ -183,20 +205,55 @@ export async function startMic(onFrame: (samples: Float32Array, sampleRate: numb
       const done = (async () => {
         r.clearOnAudioReady();
         const res = await r.stop();
-        diag('mic.stopped', { ok: res.status === 'success' });
-        if (res.status !== 'success' || !fileName) return null;
-        const path = res.paths[0];
-        if (!path) return null;
-        return {
-          uri: path.startsWith('file://') ? path : `file://${path}`,
-          bytes: Math.round(res.size * 1024 * 1024),
-          durationMs: Math.round(res.duration * 1000),
-        };
+        const heard = summarize(pcm, pcmRate);
+        if (!fileName || OWN_FILE) {
+          diag('mic.stopped', { ok: res.status === 'success', file: !!fileName, ...heard, error: res.status === 'success' ? undefined : res.message });
+          return fileName ? kept(fileName, await writeWav(fileName, pcm, pcmRate)) : null;
+        }
+        const path = res.status === 'success' ? res.paths[0] : undefined;
+        const uri = path ? (path.startsWith('file://') ? path : `file://${path}`) : null;
+        // The file's real size on disk, not the recorder's own report.
+        const bytes = uri ? await FileSystem.getInfoAsync(uri).then((i) => (i.exists ? i.size ?? 0 : 0), () => 0) : 0;
+        diag('mic.stopped', { ok: res.status === 'success', file: true, bytes, ...heard, error: res.status === 'success' ? undefined : res.message });
+        if (uri && bytes >= MIN_FILE_BYTES) return kept(fileName, { uri, bytes, durationMs: res.status === 'success' ? Math.round(res.duration * 1000) : 0 });
+        return kept(fileName, await writeWav(fileName, pcm, pcmRate));
       })();
       micBusy = done.catch(() => null);
       return done;
     },
   };
+}
+
+/** A copy of the line for "Share with audio" (lib/diag). */
+function kept<T extends { uri: string } | null>(fileName: string, file: T): T {
+  if (file) diagAudio(file.uri, `${fileName}.${file.uri.split('.').pop()}`);
+  return file;
+}
+
+// Below this a recorder file holds no real audio (an M4A header is ~1 KB).
+const MIN_FILE_BYTES = 3000;
+
+/** How much audio a line got, and how loud it peaked (dBFS), for the log. */
+function summarize(pcm: Float32Array[], rate: number) {
+  let n = 0, peak = 0;
+  for (const c of pcm) { n += c.length; for (let i = 0; i < c.length; i++) { const v = Math.abs(c[i]); if (v > peak) peak = v; } }
+  return { seconds: Math.round((n / rate) * 10) / 10, peakDb: peak > 0 ? Math.round(20 * Math.log10(peak)) : -120 };
+}
+
+/** The line as a 16-bit mono WAV in the cache; null if almost nothing was captured. */
+async function writeWav(fileName: string, pcm: Float32Array[], rate: number) {
+  const samples = pcm.reduce((t, c) => t + c.length, 0);
+  if (samples < rate * 0.3) { diag('mic.no_audio', { samples }); return null; }
+  const uri = `${FileSystem.cacheDirectory}${fileName}.wav`;
+  try {
+    const wav = wavFromPcm(pcm, rate);
+    await FileSystem.writeAsStringAsync(uri, encodeBase64(wav), { encoding: FileSystem.EncodingType.Base64 });
+    diag('mic.wav', { bytes: wav.length, seconds: Math.round((samples / rate) * 10) / 10 });
+    return { uri, bytes: wav.length, durationMs: Math.round((samples / rate) * 1000) };
+  } catch (e) {
+    diag('mic.wav_failed', { message: e instanceof Error ? e.message : String(e) });
+    return null;
+  }
 }
 
 /** Release everything when a scene screen closes. */

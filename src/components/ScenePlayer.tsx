@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Share } from 'rea
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource } from 'expo-audio';
 import { Feather } from '@expo/vector-icons';
 import Card from './Card';
+import { diag } from '../lib/diag';
 import { useTheme } from '../ThemeContext';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
 
@@ -12,7 +13,7 @@ export interface PlayerClip { lineIndex: number; speaker: string; role: 'user' |
 // storage (Results) or from the phone (History → On this phone).
 export default function ScenePlayer<C extends PlayerClip>({ clips, sourceOf, title, note, onDelete }: {
   clips: C[];
-  sourceOf: (clip: C) => AudioSource;
+  sourceOf: (clip: C) => AudioSource | Promise<AudioSource>;
   title?: string;
   note?: string;
   onDelete: () => void;
@@ -22,8 +23,12 @@ export default function ScenePlayer<C extends PlayerClip>({ clips, sourceOf, tit
   const [playing, setPlaying] = useState(false);
   const player = useRef<AudioPlayer | null>(null);
   const iRef = useRef(0);
+  // Bumped on every unload: a clip still loading when another is picked (or
+  // the screen closes) never starts.
+  const op = useRef(0);
 
   const unload = () => {
+    op.current += 1;
     const p = player.current;
     player.current = null;
     if (p) { try { p.pause(); } catch {} try { p.remove(); } catch {} }
@@ -36,16 +41,22 @@ export default function ScenePlayer<C extends PlayerClip>({ clips, sourceOf, tit
     iRef.current = n;
     setI(n);
     setPlaying(true);
+    const mine = op.current;
     try {
       await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
-      const p = createAudioPlayer(sourceOf(clips[n]), { updateInterval: 250 });
+      const src = await sourceOf(clips[n]);
+      if (mine !== op.current) return;
+      const p = createAudioPlayer(src, { updateInterval: 250 });
       player.current = p;
       p.addListener('playbackStatusUpdate', (st) => {
         if (player.current !== p) return;
+        if (st.error) diag('replay.failed', { line: clips[n].lineIndex, role: clips[n].role, stage: 'play', message: String(st.error) });
         if (st.didJustFinish || st.error) void playAt(iRef.current + 1);
       });
       p.play();
-    } catch {
+    } catch (e) {
+      if (mine !== op.current) return;
+      diag('replay.failed', { line: clips[n].lineIndex, role: clips[n].role, stage: 'load', message: e instanceof Error ? e.message : String(e) });
       void playAt(n + 1);
     }
   };

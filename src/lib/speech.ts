@@ -31,7 +31,8 @@ export function speechSupported(): boolean {
 // On Android the phone's default service may be a vendor one (Samsung's)
 // that doesn't support continuous mode; Google's is named explicitly instead.
 const GOOGLE_ON_DEVICE = 'com.google.android.as';
-const MODEL_OFFERED_KEY = 'reherza.speech.offlineModelOffered.v1';
+// v2: offered once more, now that Self-Tape depends on it (and works offline with it).
+const MODEL_OFFERED_KEY = 'reherza.speech.offlineModelOffered.v2';
 const GOOGLE_SERVICES = ['com.google.android.tts', 'com.google.android.googlequicksearchbox'];
 let engine: Pick<ExpoSpeechRecognitionOptions, 'requiresOnDeviceRecognition' | 'androidRecognitionServicePackage'> = {};
 
@@ -248,7 +249,7 @@ export function listenForLine(line: string, h: LineHandlers, iosMode: 'default' 
         ...engine,
         // Bias toward the script's own words (names, invented terms).
         contextualStrings: [...new Set(line.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}'’-]/gu, '')).filter((w) => w.length > 2))].slice(0, 100),
-        iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'duckOthers'], mode: iosMode },
+        iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'allowBluetoothA2DP', 'duckOthers'], mode: iosMode },
         androidIntentOptions: { EXTRA_MASK_OFFENSIVE_WORDS: false },
         volumeChangeEventOptions: { enabled: !!onVolume, intervalMillis: 100 },
       });
@@ -362,7 +363,7 @@ export function startSpeechSession(opts: {
         maxAlternatives: 1,
         ...engine,
         contextualStrings: [...new Set(opts.vocabulary.flatMap((l) => l.split(/\s+/)).map((w) => w.replace(/[^\p{L}\p{N}'’-]/gu, '')).filter((w) => w.length > 2))].slice(0, 100),
-        iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'duckOthers'], mode: opts.iosMode },
+        iosCategory: { category: 'playAndRecord', categoryOptions: ['defaultToSpeaker', 'allowBluetooth', 'allowBluetoothA2DP', 'duckOthers'], mode: opts.iosMode },
         androidIntentOptions: { EXTRA_MASK_OFFENSIVE_WORDS: false },
         volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
       });

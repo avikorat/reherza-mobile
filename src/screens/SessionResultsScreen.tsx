@@ -16,10 +16,30 @@ import { useToast } from '../components/Toast';
 import { scoreFill, scoreLabel, scoreText } from '../lib/scoreColors';
 import { DELIVERY_PARAMS, paramLabel, wordDiff } from '../lib/rehearsal';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
-import type { LineResult, RootStackParamList, Session, SessionCoaching, UsageInfo } from '../types';
+import type { LineResult, RecordingClip, RootStackParamList, Session, SessionCoaching, UsageInfo } from '../types';
+import * as FileSystem from 'expo-file-system/legacy';
+import type { AudioSource } from 'expo-audio';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SessionResults'>;
 type T = ReturnType<typeof useTheme>['theme'];
+
+// A clip is downloaded, then played from the phone. Streamed from the API,
+// iOS played the partner's MP3s but skipped your lines: the URL has no file
+// extension, and a WAV (unlike an MP3) won't stream without byte-range
+// support. A file named .wav plays whatever the server sends.
+async function downloadClip(c: RecordingClip): Promise<AudioSource> {
+  const ext = c.mimeType.includes('wav') ? 'wav' : c.mimeType.includes('mp4') ? 'm4a' : 'mp3';
+  const to = `${FileSystem.cacheDirectory}replay-${c.objectPath.replace(/[^\w-]/g, '_')}.${ext}`;
+  if ((await FileSystem.getInfoAsync(to)).exists) return { uri: to };
+  const token = getToken();
+  const res = await FileSystem.downloadAsync(Storage.objectUrl(c.objectPath), to, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    .catch(async (e) => { await FileSystem.deleteAsync(to, { idempotent: true }); throw e; });
+  if (res.status !== 200) {
+    await FileSystem.deleteAsync(to, { idempotent: true });
+    throw new Error(`download ${res.status}`);
+  }
+  return { uri: to };
+}
 
 // Results are read back from the server: the PATCH in the rehearsal room
 // sends placeholders and the API computes every score, so this screen never
@@ -183,7 +203,7 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
         {fb.recording?.clips?.length ? (
           <ScenePlayer
             clips={fb.recording.clips}
-            sourceOf={(c) => { const token = getToken(); return { uri: Storage.objectUrl(c.objectPath), headers: token ? { Authorization: `Bearer ${token}` } : undefined }; }}
+            sourceOf={downloadClip}
             note="Saved recordings stay in your History until you delete them, and every run is also kept on this phone (History → On this phone)."
             title={projectTitle}
             onDelete={() =>

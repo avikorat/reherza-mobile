@@ -1,0 +1,16 @@
+diff --git a/node_modules/expo-camera/ios/Current/CameraSessionManager.swift b/node_modules/expo-camera/ios/Current/CameraSessionManager.swift
+index 7a6568c..7f35f65 100644
+--- a/node_modules/expo-camera/ios/Current/CameraSessionManager.swift
++++ b/node_modules/expo-camera/ios/Current/CameraSessionManager.swift
+@@ -38,6 +38,11 @@ class CameraSessionManager: NSObject, DeviceDiscoveryDelegate {
+   init(delegate: CameraSessionManagerDelegate) {
+     self.delegate = delegate
+     super.init()
++    // Reherza: the app owns the audio session (play-and-record, videoRecording
++    // mode). Left automatic, the capture session reconfigures it when it
++    // starts and takes the microphone, so speech recognition running next to
++    // a recording fails with "audio-capture".
++    session.automaticallyConfiguresApplicationAudioSession = false
+     deviceDiscovery.delegate = self
+   }
+ 

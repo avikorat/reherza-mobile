@@ -56,7 +56,7 @@ export default function HomeScreen({ navigation }: Props) {
       const [p, u] = await Promise.all([Projects.list(), Usage.me().catch(() => null)]);
       setProjects(p);
       setUsage(u);
-      // Every scene here is saved on the phone for offline rehearsal.
+      // Saves each script on the phone for offline use (no requests of its own).
       void syncScenes(p);
       Dashboard.summary().then(setStats).catch(() => {});
     } catch (e) {
@@ -169,7 +169,7 @@ export default function HomeScreen({ navigation }: Props) {
           <Card style={{ borderLeftWidth: 3, borderLeftColor: theme.warningFill }}>
             <Text style={{ fontFamily: fonts.bold, fontSize: 13.5, color: theme.text }}>You're offline</Text>
             <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: theme.muted, marginTop: 4 }}>
-              Your scenes are saved on this phone, so you can keep rehearsing. Runs recorded offline stay on this phone and aren't analyzed.
+              Your scenes are saved on this phone, so you can keep rehearsing. Partners play their saved voices from scenes you've rehearsed online. Runs recorded offline stay on this phone and aren't analyzed.
             </Text>
           </Card>
         ) : null}

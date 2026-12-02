@@ -1,7 +1,7 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
@@ -16,12 +16,28 @@ import { ThemeProvider } from './src/ThemeContext';
 import { AuthProvider, useAuth } from './src/AuthContext';
 import { ToastProvider } from './src/components/Toast';
 import RootNavigator from './src/navigation/RootNavigator';
+import { setUnauthorizedHandler } from './src/api';
+import type { RootStackParamList } from './src/types';
 import { themes } from './src/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+const navigation = createNavigationContainerRef<RootStackParamList>();
+
 function Root({ fontsLoaded }: { fontsLoaded: boolean }) {
-  const { restoring } = useAuth();
+  const { restoring, user, signOut } = useAuth();
+
+  // The session stopped being valid (it expired, e.g. while the app was opened
+  // offline as the last signed-in user): sign out and go to Sign In.
+  useEffect(() => {
+    if (!user) return;
+    setUnauthorizedHandler(() => {
+      setUnauthorizedHandler(null);
+      void signOut();
+      if (navigation.isReady()) navigation.resetRoot({ index: 0, routes: [{ name: 'SignIn' }] });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [user, signOut]);
 
   const onReady = useCallback(async () => {
     if (fontsLoaded) await SplashScreen.hideAsync().catch(() => {});
@@ -32,7 +48,7 @@ function Root({ fontsLoaded }: { fontsLoaded: boolean }) {
   if (!fontsLoaded || restoring) return <View style={{ flex: 1, backgroundColor: themes.light.bg }} />;
 
   return (
-    <NavigationContainer onReady={onReady}>
+    <NavigationContainer ref={navigation} onReady={onReady}>
       <RootNavigator />
     </NavigationContainer>
   );

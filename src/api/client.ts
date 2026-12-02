@@ -21,6 +21,13 @@ export function getToken(): string | null {
   return authToken;
 }
 
+// A signed-in request refused with 401: the session is no longer valid (it
+// expired, or the account was signed out elsewhere). The app signs out.
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
 export class ApiError extends Error {
   status: number; // 0 = network failure
   body: unknown;
@@ -72,6 +79,7 @@ export async function api<T = unknown>(
     data = null;
   }
   if (!res.ok) {
+    if (res.status === 401 && authToken && path !== '/auth/logout') onUnauthorized?.();
     const serverMessage =
       data && typeof data === 'object' && 'error' in data
         ? String((data as { error: unknown }).error)

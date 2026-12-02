@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Text, ScrollView, TouchableOpacity, Share, StyleSheet, Platform } from 'react-native';
+import { Modal, View, Text, ScrollView, TouchableOpacity, Share, StyleSheet, Platform, Alert } from 'react-native';
+import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { diagRecent } from '../lib/diag';
+import { diagBundle, diagRecent } from '../lib/diag';
 import { fonts, palette, radii, stageSurfaces, PRESS_OPACITY, controlChip } from '../theme';
 
 // The audio pipeline's recent events (lib/diag), readable and shareable from
@@ -14,6 +15,20 @@ export default function DiagSheet({ open, onClose }: { open: boolean; onClose: (
   const refresh = () => setLines(diagRecent().reverse());
   useEffect(() => { if (open) refresh(); }, [open]);
   const share = () => { Share.share({ message: diagRecent().join('\n') }).catch(() => {}); };
+  // The log plus the last recorded lines, as one .zip (AirDrop it to a Mac).
+  const [bundling, setBundling] = useState(false);
+  const shareWithAudio = async () => {
+    if (bundling) return;
+    setBundling(true);
+    try {
+      const uri = await diagBundle();
+      await Sharing.shareAsync(uri, { mimeType: 'application/zip', UTI: 'public.zip-archive', dialogTitle: 'Reherza diagnostics' });
+    } catch (e) {
+      Alert.alert("Couldn't prepare the diagnostics", e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setBundling(false);
+    }
+  };
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={onClose} accessibilityLabel="Close diagnostics" />
@@ -22,10 +37,11 @@ export default function DiagSheet({ open, onClose }: { open: boolean; onClose: (
           <Text style={styles.title}>Audio diagnostics</Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={refresh} style={styles.chip} accessibilityRole="button"><Text style={styles.chipText}>Refresh</Text></TouchableOpacity>
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={share} style={[styles.chip, { backgroundColor: palette.blue }]} accessibilityRole="button"><Text style={styles.chipText}>Share</Text></TouchableOpacity>
+            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={share} style={styles.chip} accessibilityRole="button"><Text style={styles.chipText}>Share</Text></TouchableOpacity>
+            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void shareWithAudio()} disabled={bundling} style={[styles.chip, { backgroundColor: palette.blue }]} accessibilityRole="button"><Text style={styles.chipText}>{bundling ? 'Preparing…' : 'Share with audio'}</Text></TouchableOpacity>
           </View>
         </View>
-        <Text style={styles.help}>Newest first. Share sends these lines to the team; they contain no script or transcript text.</Text>
+        <Text style={styles.help}>Newest first. Share sends these lines as text; they contain no script or transcript text. Share with audio sends a .zip of the log plus your last 12 recorded lines (your voice).</Text>
         <ScrollView style={{ marginTop: 10 }}>
           {lines.length ? lines.map((l, i) => <Text key={i} style={styles.line} selectable>{l}</Text>) : <Text style={styles.help}>No events yet.</Text>}
         </ScrollView>

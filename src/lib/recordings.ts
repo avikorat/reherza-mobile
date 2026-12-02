@@ -60,7 +60,8 @@ export async function saveRehearsal(
   input: ClipInput[]
 ): Promise<DeviceRecording | null> {
   const base = recDir();
-  if (!base || !input.length) return null;
+  // A run with none of your lines recorded (mic off, nothing said) isn't kept.
+  if (!base || !input.some((c) => c.role === 'user')) return null;
   const id = newId();
   const dir = `${base}${id}/`;
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true });

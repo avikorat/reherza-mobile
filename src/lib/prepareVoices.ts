@@ -7,7 +7,9 @@
 // provider rejects: the "lines couldn't be generated" failures the phone saw
 // and the web didn't.
 //   - preparation_in_progress → ask again (waits 750 ms when progress stalls)
-//   - preparation_busy after the first round → up to 3 retries, 4 s apart
+//   - preparation_busy → up to 3 retries, 4 s apart. It means the server is
+//     preparing as many scenes as it allows at once (for all users), and asks
+//     to "give it a few seconds", so a busy first round is retried too.
 //   - any other refusal → thrown with the server's code and wording
 
 export interface PrepareRound {
@@ -40,7 +42,7 @@ export async function prepareVoices<R extends PrepareRound>(
     try {
       r = await pregenerate();
     } catch (e) {
-      if (round > 1 && busyLeft > 0 && deps.codeOf(e) === 'preparation_busy') { busyLeft--; round--; await deps.wait(4000); continue; }
+      if (busyLeft > 0 && deps.codeOf(e) === 'preparation_busy') { busyLeft--; round--; await deps.wait(4000); continue; }
       throw e;
     }
     const ready = (r.generated ?? 0) + (r.cached ?? 0);

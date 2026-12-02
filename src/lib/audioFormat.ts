@@ -43,9 +43,9 @@ export function decodeBase64(b64: string): Uint8Array {
   const clean = b64.replace(/=+$/, '');
   const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
   let o = 0;
+  const at = (i: number) => B64_INDEX.get(clean[i]) ?? 0;
   for (let i = 0; i < clean.length; i += 4) {
-    const n = [0, 1, 2, 3].map((k) => B64_INDEX.get(clean[i + k]) ?? 0);
-    const v = (n[0] << 18) | (n[1] << 12) | (n[2] << 6) | n[3];
+    const v = (at(i) << 18) | (at(i + 1) << 12) | (at(i + 2) << 6) | at(i + 3);
     if (o < out.length) out[o++] = (v >> 16) & 255;
     if (o < out.length && i + 2 < clean.length) out[o++] = (v >> 8) & 255;
     if (o < out.length && i + 3 < clean.length) out[o++] = v & 255;
@@ -54,12 +54,32 @@ export function decodeBase64(b64: string): Uint8Array {
 }
 
 export function encodeBase64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const v = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    s += B64[(v >> 18) & 63] + B64[(v >> 12) & 63] + (i + 1 < bytes.length ? B64[(v >> 6) & 63] : '=') + (i + 2 < bytes.length ? B64[v & 63] : '=');
+  // Built in chunks and joined once: a minute of 16 kHz WAV is ~2 MB.
+  const parts: string[] = [];
+  for (let start = 0; start < bytes.length; start += 12288) {
+    let s = '';
+    for (let i = start, end = Math.min(bytes.length, start + 12288); i < end; i += 3) {
+      const v = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+      s += B64[(v >> 18) & 63] + B64[(v >> 12) & 63] + (i + 1 < bytes.length ? B64[(v >> 6) & 63] : '=') + (i + 2 < bytes.length ? B64[v & 63] : '=');
+    }
+    parts.push(s);
   }
-  return s;
+  return parts.join('');
+}
+
+/** 16-bit mono PCM WAV from float samples (-1…1), in order. */
+export function wavFromPcm(chunks: Float32Array[], sampleRate: number): Uint8Array {
+  const n = chunks.reduce((t, c) => t + c.length, 0);
+  const out = new Uint8Array(44 + n * 2);
+  const v = new DataView(out.buffer);
+  const tag = (at: number, s: string) => { for (let i = 0; i < 4; i++) out[at + i] = s.charCodeAt(i); };
+  tag(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); tag(8, 'WAVE');
+  tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  tag(36, 'data'); v.setUint32(40, n * 2, true);
+  let at = 44;
+  for (const c of chunks) for (let i = 0; i < c.length; i++, at += 2) v.setInt16(at, Math.round(Math.max(-1, Math.min(1, c[i])) * 0x7fff), true);
+  return out;
 }
 
 const ascii = (b: Uint8Array, at: number, len: number) => String.fromCharCode(...b.subarray(at, at + len));

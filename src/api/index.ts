@@ -3,6 +3,7 @@
 import { api, ApiError } from './client';
 import { prepareVoices } from '../lib/prepareVoices';
 import { splitCue } from '../lib/rehearsal';
+import { isSpokenDialogue } from '../lib/format';
 import { API_URL } from '../config';
 import { cached } from '../lib/offline';
 import type {
@@ -30,7 +31,7 @@ import type {
   VoiceAssignment,
 } from '../types';
 
-export { api, ApiError, loadToken, setToken, getToken } from './client';
+export { api, ApiError, loadToken, setToken, getToken, setUnauthorizedHandler } from './client';
 
 interface AuthResponse {
   user: User;
@@ -359,7 +360,10 @@ export function isMine(line: ParsedLine, project: Project | null | undefined): b
 // The dialogue lines of a project, each tagged with `mine`.
 export function playableLines(project: Project | null | undefined): PlayableLine[] {
   return (project?.parsedLines || [])
-    .filter((l: ParsedLine) => (l.type ? l.type === 'dialogue' : true) && l.spoken !== false)
+    // The web's rule (isSpokenDialogue): a line needs a speaker and words. A
+    // parsed line with a name but no text was sent for voicing, and the server
+    // refuses empty text ("Invalid input"), which blocked the whole scene.
+    .filter(isSpokenDialogue)
     .map((l: ParsedLine) => {
       const mine = isMine(l, project);
       const cue = mine ? splitCue(l.text) : null;

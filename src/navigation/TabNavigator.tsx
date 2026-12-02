@@ -34,12 +34,15 @@ export default function TabNavigator() {
   // assuming one keeps the labels off the indicator on a notched iPhone and
   // avoids 24pt of dead space on a device that has none.
   const insets = useSafeAreaInsets();
-  // Signed in: get on-device speech recognition onto Android phones now, so
-  // it's ready before the first rehearsal. Our own models (Vosk and the VAD, ~41 MB)
-  // first; only if that can't be fetched, Google's offline model for the
-  // phone's recognizer. Nothing to do on iOS.
+  // Signed in: get on-device speech recognition onto the phone now, so it's
+  // ready before the first scene. Our own models (Vosk and the VAD, ~41 MB)
+  // run the Rehearsal Room. Self-Tape always uses the phone's recognizer (the
+  // camera holds the mic), so on Android Google's offline model is wanted too:
+  // without it Self-Tape falls back to Google's network recognizer, which
+  // drops words after a pause and doesn't work offline.
   useEffect(() => {
-    void (async () => { if (!(await ensureLocalModels())) await ensureOfflineSpeechModel(); })();
+    void ensureLocalModels();
+    void ensureOfflineSpeechModel();
   }, []);
   return (
     <Tab.Navigator

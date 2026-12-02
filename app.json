@@ -54,6 +54,7 @@
       [
         "expo-audio",
         {
+          "enableBackgroundPlayback": false,
           "microphonePermission": "Reherza listens while a scene is running so it can follow your lines word by word, tell when your line ends, and score your delivery. Only your own lines are recorded."
         }
       ],

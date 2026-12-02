@@ -357,6 +357,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         if (!aliveRef.current) return;
         setPrep(null);
         const body = e instanceof ApiError ? (e.body as { code?: string; error?: string; billingLocked?: boolean } | null) : null;
+        diag('tts.prepare.failed', { run: runIdRef.current, status: e instanceof ApiError ? e.status : -1, code: body?.code, message: e instanceof Error ? e.message : String(e) });
         if (e instanceof ApiError && e.status === 0) {
           // The server can't be reached: run on what's saved on the phone.
           offline = true;
@@ -370,7 +371,10 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         } else {
           // Anything else is transient. Say so and leave Start Scene tappable —
           // blocking here is what left users stuck with no way to retry.
-          showToast({ title: 'AI voices could not be prepared', description: 'Check your connection and tap Start Scene to try again.', variant: 'destructive' });
+          // The real reason (the server's wording, or "Request failed (409)"),
+          // so a failure on a tester's phone can be read off the screen.
+          const why = e instanceof Error && e.message ? e.message : '';
+          showToast({ title: 'AI voices could not be prepared', description: `${why}${why && !/[.!?]$/.test(why) ? '.' : ''} Tap Start Scene to try again.`.trim(), variant: 'destructive' });
         }
         if (!offline) return;
       }
@@ -601,7 +605,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       try {
         // The bytes are only needed for transcription and analysis, never offline.
         const base64 = offlineRef.current ? '' : await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
-        audio = { ...file, base64, mimeType: 'audio/mp4' };
+        audio = { ...file, base64, mimeType: mimeOfFile(file.uri) }; // m4a, or the WAV backup
       } catch (err) {
         diag('mic.file_unreadable', { run: runIdRef.current, line: idx, message: err instanceof Error ? err.message : String(err) });
       }
@@ -621,7 +625,8 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           sessionId: sessionIdRef.current ?? undefined,
           lineIndex: idx,
           expected: linesRef.current[idx].text,
-        }).catch(() => {
+        }).catch((err) => {
+          diag('transcribe.failed', { run: runIdRef.current, line: idx, status: err instanceof ApiError ? err.status : -1, message: err instanceof Error ? err.message : String(err) });
           showToast({ title: 'Transcription failed', description: "We couldn't transcribe that line, redo it to try again.", variant: 'destructive' });
           return null;
         })
@@ -765,6 +770,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       { projectId, title: project?.title ?? '', durationSeconds: Math.round((Date.now() - startTimeRef.current) / 1000), offline: offlineRef.current },
       inputs
     ).catch(() => null);
+    diag('rehearsal.kept', { run: runIdRef.current, kept: !!kept, user: inputs.filter((c) => c.role === 'user').length, ai: inputs.filter((c) => c.role === 'ai').length, userLines: order.filter((i) => ls[i].mine).length });
     // Where each clip is now: your lines were moved in.
     const clipUri = new Map(inputs.map((c) => [c.lineIndex, c.uri]));
     kept?.clips?.forEach((c) => clipUri.set(c.lineIndex, fileUri(kept, c.file)));
@@ -899,9 +905,13 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           const ticket = await Storage.requestUploadUrl(`line-${idx}-${line.mine ? 'user' : 'ai'}.${ext}`, bytes, contentType);
           if (await putFile(ticket.uploadURL, uri, ticket.metadata?.contentType ?? contentType)) {
             clips.push({ lineIndex: idx, speaker: line.speaker, role: line.mine ? 'user' : 'ai', text: line.text, objectPath: ticket.objectPath, mimeType: contentType });
-          }
-        } catch { /* a dropped clip is not worth failing the save */ }
+          } else diag('clip.upload_failed', { run: runIdRef.current, line: idx, mine: line.mine, bytes, type: contentType });
+        } catch (err) {
+          // A dropped clip is not worth failing the save.
+          diag('clip.upload_failed', { run: runIdRef.current, line: idx, mine: line.mine, message: err instanceof Error ? err.message : String(err) });
+        }
       });
+      diag('rehearsal.uploaded', { run: runIdRef.current, user: clips.filter((c) => c.role === 'user').length, ai: clips.filter((c) => c.role === 'ai').length });
       if (clips.length) feedback.recording = { clips: clips.sort((a, b) => order.indexOf(a.lineIndex) - order.indexOf(b.lineIndex)) };
     }
 

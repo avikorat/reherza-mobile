@@ -9,6 +9,7 @@ import Card from '../components/Card';
 import Field from '../components/Field';
 import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
+import DiagSheet from '../components/DiagSheet';
 import Onboarding, { useOnboarding } from '../components/Onboarding';
 import { useToast } from '../components/Toast';
 import { useTheme } from '../ThemeContext';
@@ -51,6 +52,7 @@ export default function ProfileScreen({ navigation }: Props) {
   const toast = useToast();
   const onboarding = useOnboarding();
   const [feedbackOn, setFeedbackOn] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
   const [pwError, setPwError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -117,7 +119,8 @@ export default function ProfileScreen({ navigation }: Props) {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: tabBarHeight + 24, gap: 16 }}
       >
-        <Text style={[styles.h1, { color: theme.text }]}>Settings</Text>
+        {/* Long-press: the app's diagnostics log (for testers), kept across restarts. */}
+        <Text onLongPress={() => setDiagOpen(true)} style={[styles.h1, { color: theme.text }]}>Settings</Text>
 
         <Card padding={18}>
           <Text style={[styles.h2, { color: theme.text }]}>Profile</Text>
@@ -183,6 +186,7 @@ export default function ProfileScreen({ navigation }: Props) {
           <OutlineButton small danger label="Delete account" onPress={() => { setTyped(''); setDeleteOpen(true); }} style={{ alignSelf: 'flex-start' }} />
         </Card>
       </ScrollView>
+      <DiagSheet open={diagOpen} onClose={() => setDiagOpen(false)} />
 
       <Modal visible={deleteOpen} transparent animationType="fade" onRequestClose={() => setDeleteOpen(false)}>
         <View style={styles.backdrop}>

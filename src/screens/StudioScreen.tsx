@@ -12,7 +12,7 @@ import { ApiError, Projects, Tts, Voices, playableLines } from '../api';
 import { clipIdOf, isOffline, localClips, saveClip } from '../lib/offline';
 import { fileUri, saveTake } from '../lib/recordings';
 import { voiceFor } from '../lib/sceneSync';
-import { closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback, type MicHandle } from '../lib/engine';
+import { activateSession, closeEngine, configureSession, playClip, prepareClip as preloadClip, startMic, stopPlayback, type MicHandle } from '../lib/engine';
 import { levelWindow } from '../lib/pcm';
 import { pickLocalEngine, releaseLocalStt, startLocalSession, type LocalPlan, type LocalSpeechSession } from '../lib/localStt';
 import { buildPrepLines, estimateDuration, expectedMs, followProgress, hasBeat, LineTurn, newLevelGate, STUDIO_PATIENT_MS } from '../lib/rehearsal';
@@ -159,6 +159,10 @@ export default function StudioScreen({ navigation, route }: Props) {
   useEffect(() => {
     alive.current = true;
     if (!projectId) { navigation.goBack(); return; }
+    // iOS: the camera records through the app's audio session (patches/
+    // expo-camera), so it's play-and-record and active before the camera opens.
+    configureSession('selftape');
+    activateSession();
     void (async () => {
       try {
         const [p, assigns] = await Promise.all([Projects.get(projectId), Voices.forProject(projectId).catch(() => [])]);
@@ -193,7 +197,7 @@ export default function StudioScreen({ navigation, route }: Props) {
         // As on the web: first wait for the server to have the whole batch
         // ready (Tts.prepare), then fetch each line — by then a cache hit.
         const aiSteps = ls.map((l, i) => (l.mine ? -1 : i)).filter((i) => i >= 0);
-        // Lines already saved on the phone play from there (lib/sceneSync):
+        // Lines already saved on the phone play from there (lib/offline):
         // nothing to prepare for them, online or off.
         const idOf = (s: number) => clipIdOf(ls[s], voiceOf(ls[s].speaker));
         const store = await localClips();
