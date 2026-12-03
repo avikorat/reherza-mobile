@@ -12,10 +12,11 @@ Based on the privacy policy (reherza.com/privacy) and what the app sends.
 |---|---|---|---|
 | Contact Info → Name | Account | Yes | No |
 | Contact Info → Email Address | Account and sign-in | Yes | No |
+| Contact Info → Phone Number | Asked at sign-up | Yes | No |
 | Identifiers → User ID | Account | Yes | No |
 | User Content → Audio Data | Your recorded lines, uploaded for feedback and replay | Yes | No |
 | User Content → Photos or Videos | Self-tapes saved to the account | Yes | No |
-| User Content → Other User Content | Scripts you import | Yes | No |
+| User Content → Other User Content | Scripts you import; Feedback form answers (purpose: also Analytics) | Yes | No |
 | Usage Data → Product Interaction | Rehearsal history (lines run, duration, scores) | Yes | No |
 | Diagnostics → Other Diagnostic Data | Server logs: app version, OS, timestamps (policy §7) | Yes | No |
 
@@ -25,13 +26,16 @@ OpenAI and ElevenLabs process data on Reherza's behalf; they're covered by the r
 
 ## 2. Age rating (App Information → Age Rating)
 
-Answer **None / No** to every question, unless the Library's ready-made scenes contain
-profanity, violence, or mature themes. If they do, answer those questions to match.
-Expected result: 4+.
+Rated from the 12 Library scene summaries (`GET /demo-scenes`). Users' own scripts are private,
+so they don't count toward the rating. Expected result: about 13+.
 
-- User-generated content: **No**. Scripts are private to their owner.
-- Messaging or chat: **No**. Advertising: **No**.
-- Unrestricted web access: **No**. The only web view shows Reherza's legal pages.
+- **No / None** to everything except the rows below. That includes parental controls, age
+  assurance, user-generated content (scripts are private), web access (the only web view shows
+  the legal pages), social media, chat, location, ads, medical, sexual content, and gambling.
+- **Infrequent:** Horror/Fear (The Wire, Detonator), Alcohol/Tobacco/Drugs (Closing Time, set in
+  a bar), Dating and Relationships (The Setup, Two Stops Early), Realistic Violence and Guns or
+  Other Weapons (Detonator, The Wire, The Briefing).
+- **Profanity:** None, unless a Library scene has swearing. Then answer Infrequent.
 
 ## 3. App Review information (version page → App Review Information)
 

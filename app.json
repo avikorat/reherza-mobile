@@ -22,7 +22,9 @@
       },
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Reherza listens while a scene is running so it can follow your lines word by word, tell when your line ends, and score your delivery. Only your own lines are recorded.",
-        "NSCameraUsageDescription": "Reherza records your self-tapes with the camera in the Studio. Recording starts only when you tap the red button."
+        "NSCameraUsageDescription": "Reherza records your self-tapes with the camera in the Studio. Recording starts only when you tap the red button.",
+        "NSPhotoLibraryUsageDescription": "Reherza uses Photos only when you choose to save a self-tape there. It never reads your photo library.",
+        "NSPhotoLibraryAddUsageDescription": "Reherza saves a self-tape to your Photos only when you choose Save Video."
       }
     },
     "android": {

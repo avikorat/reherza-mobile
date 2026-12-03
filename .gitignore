@@ -7,3 +7,6 @@ web-build/
 DOCS/
 # iOS speech libraries, fetched by modules/stt/ios/ReherzaStt.podspec
 modules/stt/ios/Frameworks/
+
+# App Store Connect API keys (secrets)
+*.p8

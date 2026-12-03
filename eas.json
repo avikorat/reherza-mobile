@@ -19,6 +19,13 @@
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+      "ascAppId": "6842232270",
+      "ascApiKeyPath": "/Users/avinashkorat/.appstoreconnect/AuthKey_9C6R8K325T.p8",
+      "ascApiKeyId": "9C6R8K325T",
+      "ascApiKeyIssuerId": "983c34c3-78ce-47d7-823a-2b7263bee777"
+      }
+    }
   }
 }
