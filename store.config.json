@@ -1,0 +1,19 @@
+{
+  "configVersion": 0,
+  "apple": {
+    "copyright": "2026 Reherza Inc.",
+    "categories": ["PRODUCTIVITY", "EDUCATION"],
+    "info": {
+      "en-US": {
+        "title": "Reherza: AI Scene Partner",
+        "subtitle": "Run lines. Tape the audition.",
+        "promoText": "Rehearse any scene on your own: your AI partner reads every other role, follows you line by line, and you record the self-tape in the same app.",
+        "description": "Rehearse any scene on your own. Reherza reads every role but yours aloud, listens while you say your lines, and records the self-tape you send to casting.\n\nImport your sides as a PDF or DOCX, or paste the text. Reherza splits the script into characters and lines, so you pick your role and start rehearsing in minutes.\n\nYOUR SCENE PARTNER\n• Every other character is read aloud in a natural-sounding voice, and you can choose the voice for each one.\n• Reherza follows you line by line and cues your partner as soon as you finish speaking, so the scene keeps its rhythm.\n• Pause, go back a line, redo a line, or start the scene over at any point.\n• Replay the whole run afterwards, your lines and your partner's, to hear how it played.\n\nFEEDBACK ON YOUR DELIVERY\n• See how closely you kept to the script: missed, changed and added words.\n• Get coaching on each run: what worked, what to work on next, and a practice plan.\n\nSELF-TAPE STUDIO\n• Record your audition with the front camera, a 3-2-1 countdown and a teleprompter you can move around the screen.\n• Your scene partner reads the other lines while you tape.\n• Review each take, keep the one you like, and save or share it.\n\nLIBRARY\n• Ready-made scenes to practise with when you don't have sides yet.\n\nREHEARSE ANYWHERE\n• Scenes you've rehearsed online keep working without a connection. Feedback needs a connection.\n• Every run and every take is also kept on your phone.\n\nPRIVATE BY DEFAULT\nYour scripts are never shown to other Reherza users. The microphone and camera are used only while you rehearse or record.\n\nA Reherza account is required.",
+        "keywords": ["actor", "acting", "selftape", "sides", "script", "reader", "memorize", "monologue", "teleprompter", "casting", "rehearsal", "theater"],
+        "marketingUrl": "https://reherza.com",
+        "supportUrl": "https://reherza.com/#contact",
+        "privacyPolicyUrl": "https://reherza.com/privacy"
+      }
+    }
+  }
+}

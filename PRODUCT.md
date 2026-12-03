@@ -105,7 +105,9 @@ the time of writing.
 
 ## Brand Commitments
 
-- **Name:** Reherza. Bundle `co.reherza.app`, scheme `reherza://`, site
+- **Name:** Reherza. iOS bundle `com.reherza.app` (`co.reherza.app` is locked
+  to a removed App Store Connect record), Android package `co.reherza.app`,
+  scheme `reherza://`, site
   `reherza.com`.
 - **The design system is shared with the web product.** `src/theme.ts` mirrors
   `frontend/src/styles/theme.css` so both clients re-skin together. Its binding
