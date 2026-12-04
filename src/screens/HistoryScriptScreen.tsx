@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Image, Alert } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import Icon from '../components/Icon';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -10,7 +10,8 @@ import Screen from '../components/Screen';
 import Card from '../components/Card';
 import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
-import { BackButton } from '../components/Bits';
+import { MoreButton, NavBar } from '../components/Bits';
+import { showMenu } from '../lib/menu';
 import { useTheme } from '../ThemeContext';
 import { History, SelfTapes, Sessions } from '../api';
 import { formatScriptTitle } from '../lib/format';
@@ -109,14 +110,33 @@ export default function HistoryScriptScreen({ navigation, route }: Props) {
   };
 
   const title = data ? formatScriptTitle(data.title) : '';
+  const openResults = (e: HistoryEntry) => navigation.navigate('SessionResults', { projectId: e.projectId, sessionId: e.id });
+  const menu = (e: HistoryEntry) =>
+    showMenu(
+      e.kind === 'selftape'
+        ? [
+            { label: 'Download', onPress: () => void download(e) },
+            { label: 'Delete self-tape', destructive: true, onPress: () => confirmDelete(e) },
+          ]
+        : [
+            { label: 'View results', onPress: () => openResults(e) },
+            { label: 'Delete audio only', destructive: true, onPress: () => confirmDelete(e) },
+          ]
+    );
 
+  // Entries arrive newest first; group them under one header per day.
+  const days: Array<{ day: string; entries: HistoryEntry[] }> = [];
+  for (const e of data?.entries ?? []) {
+    const day = new Date(e.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    if (days[days.length - 1]?.day === day) days[days.length - 1].entries.push(e);
+    else days.push({ day, entries: [e] });
+  }
+
+  // Design spec v5, screen 07.
   return (
     <Screen padded={false}>
-      <View style={styles.header}>
-        <BackButton onPress={() => navigation.goBack()} />
-        <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>{title || 'History'}</Text>
-      </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, gap: 10 }}>
+      <NavBar onBack={() => navigation.goBack()} backLabel="History" />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, gap: 16 }}>
         {failed && !data ? (
           <Card style={{ alignItems: 'center' }} padding={24}>
             <Text style={[styles.h3, { color: theme.text }]}>Couldn't load this script's history</Text>
@@ -130,15 +150,13 @@ export default function HistoryScriptScreen({ navigation, route }: Props) {
           <ActivityIndicator color={theme.accent} style={{ paddingVertical: 24 }} />
         ) : (
           <>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 6 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.h1, { color: theme.text }]}>{title}</Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, marginTop: 4 }}>
-                  {data.rehearsalCount} rehearsal{data.rehearsalCount === 1 ? '' : 's'}  ·  {data.selftapeCount} self-tape{data.selftapeCount === 1 ? '' : 's'}
-                </Text>
-              </View>
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptDetail', { id: projectId })} accessibilityRole="link" style={{ minHeight: 36, justifyContent: 'center' }}>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: theme.accent }}>Open script →</Text>
+            <View>
+              <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">{title}</Text>
+              <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.muted, marginTop: 2, fontVariant: ['tabular-nums'] }}>
+                {data.rehearsalCount} rehearsal{data.rehearsalCount === 1 ? '' : 's'} · {data.selftapeCount} self-tape{data.selftapeCount === 1 ? '' : 's'}
+              </Text>
+              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptDetail', { id: projectId })} accessibilityRole="link" style={styles.link}>
+                <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.accent }}>Open script</Text>
               </TouchableOpacity>
             </View>
 
@@ -146,59 +164,46 @@ export default function HistoryScriptScreen({ navigation, route }: Props) {
               <Card padding={24}><Text style={[styles.body, { color: theme.muted }]}>Nothing recorded against this script yet.</Text></Card>
             ) : null}
 
-            {data.entries.map((e) => {
-              const tape = e.kind === 'selftape';
-              const url = tapeUrls[e.id];
-              const busy = busyId === e.id;
-              const when = `${new Date(e.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${new Date(e.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
-              return (
-                <View key={`${e.kind}-${e.id}`} style={[styles.entry, { borderColor: theme.border }]}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <View style={{ width: 56, alignItems: 'center' }}>
-                      {tape ? (
-                        e.thumbnailUrl ? <Image source={{ uri: e.thumbnailUrl }} style={{ width: 56, height: 40, borderRadius: 4 }} /> : <Text style={{ fontSize: 16 }}>🎬</Text>
-                      ) : (
-                        <>
-                          <Text style={{ fontFamily: fonts.heavy, fontSize: 16, color: e.confidenceScore != null ? theme.accent : theme.muted }}>{e.confidenceScore ?? '—'}</Text>
-                          <Text style={{ fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 0.6, color: theme.muted }}>SCORE</Text>
-                        </>
-                      )}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.text }}>{when}</Text>
-                      <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: theme.muted }}>
-                        {tape
-                          ? `Self-tape · ${formatDuration(e.durationSeconds)}`
-                          : `Rehearsal · ${formatDuration(e.durationSeconds)} · ${e.hasRecording ? '🎙 audio saved' : 'no recording'}`}
-                      </Text>
-                    </View>
-                    {tape ? (
-                      <>
-                        {!url ? (
-                          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void play(e)} disabled={busy} accessibilityRole="button" style={styles.action}>
-                            <Text style={[styles.actionText, { color: theme.accent }]}>{busy ? 'Loading…' : '▶ Play'}</Text>
+            {days.map(({ day, entries }) => (
+              <View key={day} style={{ gap: 8 }}>
+                <Text style={[styles.section, { color: theme.text }]} accessibilityRole="header">{day}</Text>
+                <Card padding={0}>
+                  {entries.map((e, i) => {
+                    const tape = e.kind === 'selftape';
+                    const url = tapeUrls[e.id];
+                    const busy = busyId === e.id;
+                    const time = new Date(e.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+                    const kind = `${tape ? 'Self-tape' : 'Rehearsal'} · ${formatDuration(e.durationSeconds)}`;
+                    const detail = tape ? null : [e.confidenceScore == null ? 'Not scored' : `Score: ${e.confidenceScore}`, e.hasRecording ? null : 'No recording'].filter(Boolean).join(' · ');
+                    // A self-tape plays here; a rehearsal opens its results, where the scene replays.
+                    const onMain = tape ? () => (url ? setTapeUrls((p) => { const n = { ...p }; delete n[e.id]; return n; }) : void play(e)) : () => openResults(e);
+                    return (
+                      <View key={`${e.kind}-${e.id}`} style={[styles.entry, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onMain} disabled={busy} accessibilityRole="button" accessibilityLabel={`${kind}, ${time}${detail ? `, ${detail}` : ''}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 44 }}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: theme.text }}>{time}</Text>
+                              <Text style={[styles.meta, { color: theme.muted }]}>{kind}</Text>
+                              {detail ? <Text style={[styles.meta, { color: theme.muted }]}>{detail}</Text> : null}
+                            </View>
+                            {busy ? (
+                              <ActivityIndicator color={theme.accent} style={styles.icon44} />
+                            ) : tape || e.hasRecording ? (
+                              <View style={styles.icon44}><Icon name={url ? 'up' : 'play'} size={url ? 18 : 28} color={theme.accent} /></View>
+                            ) : (
+                              <View style={styles.icon44}><Icon name="forward" size={16} color={theme.muted} /></View>
+                            )}
                           </TouchableOpacity>
-                        ) : null}
-                        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void download(e)} disabled={busy} accessibilityRole="button" accessibilityLabel="Download this self-tape" style={styles.action}>
-                          <Text style={[styles.actionText, { color: theme.accent }]}>⬇ Download</Text>
-                        </TouchableOpacity>
-                      </>
-                    ) : (
-                      <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('SessionResults', { projectId: e.projectId, sessionId: e.id })} accessibilityRole="button" style={styles.action}>
-                        <Text style={[styles.actionText, { color: theme.accent }]}>{e.hasRecording ? '▶ Open' : 'View results'}</Text>
-                      </TouchableOpacity>
-                    )}
-                    {/* A rehearsal with no audio left has nothing to delete. */}
-                    {tape || e.hasRecording ? (
-                      <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => confirmDelete(e)} accessibilityRole="button" accessibilityLabel={tape ? 'Delete this self-tape' : 'Delete this recording'} style={styles.action}>
-                        <Feather name="trash-2" size={16} color={theme.muted} />
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
-                  {url ? <TapePlayer url={url} /> : null}
-                </View>
-              );
-            })}
+                          {/* A rehearsal with no audio left has nothing to download or delete. */}
+                          {tape || e.hasRecording ? <MoreButton label={`Actions for ${kind}, ${time}`} onPress={() => menu(e)} /> : null}
+                        </View>
+                        {url ? <TapePlayer url={url} /> : null}
+                      </View>
+                    );
+                  })}
+                </Card>
+              </View>
+            ))}
           </>
         )}
       </ScrollView>
@@ -207,12 +212,13 @@ export default function HistoryScriptScreen({ navigation, route }: Props) {
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 8 },
-  h1: { fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5 },
-  h3: { fontFamily: fonts.bold, fontSize: 17, textAlign: 'center' },
-  body: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, textAlign: 'center', marginTop: 4 },
-  entry: { borderWidth: 1, borderRadius: 12, padding: 12 },
-  action: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  actionText: { fontFamily: fonts.bold, fontSize: 12 },
-  video: { width: '100%', aspectRatio: 16 / 9, borderRadius: 8, backgroundColor: '#000', marginTop: 10 },
+  h1: { fontFamily: fonts.bold, fontSize: 28, letterSpacing: -0.5 },
+  h3: { fontFamily: fonts.semibold, fontSize: 17, textAlign: 'center' },
+  section: { fontFamily: fonts.semibold, fontSize: 20 },
+  body: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, textAlign: 'center', marginTop: 4 },
+  meta: { fontFamily: fonts.regular, fontSize: 15, marginTop: 1 },
+  link: { minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' },
+  entry: { paddingLeft: 16, paddingRight: 4, paddingVertical: 10 },
+  icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  video: { width: '100%', aspectRatio: 16 / 9, borderRadius: 8, backgroundColor: '#000', marginTop: 10, marginRight: 12 },
 });

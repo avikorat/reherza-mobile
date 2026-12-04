@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Modal, ScrollView, Animated, useWindowDimensions, AppState, Platform, Pressable } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
+import type { IconName } from '../components/icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -803,7 +804,7 @@ export default function StudioScreen({ navigation, route }: Props) {
       <SafeAreaView style={styles.safe}>
         <StatusBar style="light" />
         <View style={styles.center}>
-          <Feather name="video-off" size={40} color={stageSurfaces.onDarkSubtle} />
+          <Icon name="videoOff" size={40} color={stageSurfaces.onDarkSubtle} />
           <Text style={styles.permTitle}>Enable your camera & mic to record a self-tape.</Text>
           <Text style={styles.permText}>Record yourself on camera while your AI scene partner reads the other roles live.</Text>
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void askForAccess()} style={styles.primary} accessibilityRole="button">
@@ -866,7 +867,7 @@ export default function StudioScreen({ navigation, route }: Props) {
       <SafeAreaView style={styles.chrome}>
         <View style={styles.topRow}>
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={close} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back to script" style={styles.chip}>
-            <Feather name="chevron-left" size={15} color={palette.white} />
+            <Icon name="back" size={15} color={palette.white} />
             <Text style={styles.chipText}>Back</Text>
           </TouchableOpacity>
         </View>
@@ -894,7 +895,7 @@ export default function StudioScreen({ navigation, route }: Props) {
 
         {camError ? (
           <View style={styles.center}>
-            <Feather name="video-off" size={36} color={stageSurfaces.onDarkSubtle} />
+            <Icon name="videoOff" size={36} color={stageSurfaces.onDarkSubtle} />
             <Text style={styles.stageTitle}>We couldn’t start your camera</Text>
             <Text style={styles.stageBody}>{camError} Close other apps that might be using it, then try again.</Text>
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => remountCamera(true)} style={styles.primary} accessibilityRole="button">
@@ -915,7 +916,7 @@ export default function StudioScreen({ navigation, route }: Props) {
           </View>
         ) : partnerError ? (
           <View style={styles.center} accessibilityLiveRegion="polite">
-            <Feather name="volume-x" size={30} color={palette.white} />
+            <Icon name="speakerOff" size={30} color={palette.white} />
             <Text style={styles.stageTitle}>Your partner’s line didn’t play</Text>
             <Text style={styles.stageBody}>The audio couldn’t start on this device. Tap Try again to replay it, or Skip line to carry on without it.</Text>
           </View>
@@ -943,11 +944,11 @@ export default function StudioScreen({ navigation, route }: Props) {
             Resume share a slot because they are one toggle. */}
         {!showStage && !camError && state !== 'ready' && state !== 'completed' ? (
           <View style={styles.controls}>
-            <Ctl icon="refresh-cw" label="Flip" onPress={flip} enabled={controls.flip} />
+            <Ctl icon="flip" label="Flip" onPress={flip} enabled={controls.flip} />
             {controls.resume ? (
-              <Ctl icon={partnerError ? 'rotate-ccw' : 'play'} label={partnerError ? 'Try again' : 'Resume'} onPress={resume} enabled primary />
+              <Ctl icon={partnerError ? 'redo' : 'playFill'} label={partnerError ? 'Try again' : 'Resume'} onPress={resume} enabled primary />
             ) : (
-              <Ctl icon="pause" label="Pause" onPress={pause} enabled={controls.pause} />
+              <Ctl icon="pauseFill" label="Pause" onPress={pause} enabled={controls.pause} />
             )}
             <TouchableOpacity
               activeOpacity={PRESS_OPACITY}
@@ -960,8 +961,8 @@ export default function StudioScreen({ navigation, route }: Props) {
             >
               {state === 'completing' ? <ActivityIndicator color={palette.white} /> : <View style={styles.recInner} />}
             </TouchableOpacity>
-            <Ctl icon="skip-forward" label={partnerError ? 'Skip line' : 'Next line'} onPress={() => nextLine(line)} enabled={controls.next || (state === 'paused' && partnerError)} />
-            <Ctl icon="type" label="Script" onPress={openAids} enabled={state !== 'completing'} />
+            <Ctl icon="skip" label={partnerError ? 'Skip line' : 'Next line'} onPress={() => nextLine(line)} enabled={controls.next || (state === 'paused' && partnerError)} />
+            <Ctl icon="text" label="Script" onPress={openAids} enabled={state !== 'completing'} />
           </View>
         ) : null}
       </SafeAreaView>
@@ -1013,7 +1014,7 @@ function RecTimer({ getMs, paused }: { getMs: () => number; paused: boolean }) {
 
 // A control in the bottom bar: icon over label, 56 pt tall, dimmed when not
 // available rather than swapped for a different control.
-function Ctl({ icon, label, onPress, enabled, primary }: { icon: React.ComponentProps<typeof Feather>['name']; label: string; onPress: () => void; enabled: boolean; primary?: boolean }) {
+function Ctl({ icon, label, onPress, enabled, primary }: { icon: IconName; label: string; onPress: () => void; enabled: boolean; primary?: boolean }) {
   return (
     <TouchableOpacity
       activeOpacity={PRESS_OPACITY}
@@ -1024,7 +1025,7 @@ function Ctl({ icon, label, onPress, enabled, primary }: { icon: React.Component
       accessibilityState={{ disabled: !enabled }}
       style={[styles.ctl, primary && styles.ctlPrimary, !enabled && styles.disabled]}
     >
-      <Feather name={icon} size={19} color={palette.white} />
+      <Icon name={icon} size={19} color={palette.white} />
       <Text style={styles.ctlText} numberOfLines={1}>{label}</Text>
     </TouchableOpacity>
   );

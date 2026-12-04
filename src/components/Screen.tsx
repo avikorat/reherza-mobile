@@ -68,5 +68,5 @@ export function useInsets() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   body: { flex: 1 },
-  padded: { paddingHorizontal: 24 },
+  padded: { paddingHorizontal: 20 },
 });

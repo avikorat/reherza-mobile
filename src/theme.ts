@@ -22,7 +22,7 @@
 // ── PALETTE ────────────────────────────────────────────────────────────────
 // Raw brand colours — the only "invented" values. Everything else aliases one.
 const palette = {
-  blue: '#2563EB',        // 5.17:1  brand primary
+  blue: '#2563FF',        // 4.88:1  brand primary (Primary Blue, design spec v5)
   blueHover: '#1D4ED8',
   blueActive: '#1E40AF',  //         pressed
   cyan: '#06B6D4',        // 2.45:1  fills only
@@ -50,13 +50,21 @@ const palette = {
   slate700: '#334155',
   slate800: '#1E293B',
   slate900: '#0F172A',    // 16.8:1
+
+  // Design spec v5 tokens.
+  ink: '#0A1020',         // Primary Dark: headings, dark backgrounds
+  inkSurface: '#111B32',  // Dark Surface: dark cards and bars
+  page: '#F3F8FB',        // Secondary Light: the light page behind white cards
+  highlight: '#EAF2FF',   // Highlight Blue: selected states, tinted buttons
+  gradientFrom: '#2367EA',
+  gradientTo: '#07B3D5',
 } as const;
 
 // ── The brand gradient ─────────────────────────────────────────────────────
 // The web's `--gradient-brand`: a 90° blue→cyan sweep. THE only gradient in the
 // product. Pair it with `diagonalStart`/`diagonalEnd` to get the 135° version
 // (`--gradient-brand-diagonal`), which reads better across a large rectangle.
-export const brandGradient = [palette.blue, palette.cyan] as const;
+export const brandGradient = [palette.gradientFrom, palette.gradientTo] as const;
 export const brandGradientLocations = [0, 1] as const;
 
 // 90deg — bars, buttons, tabs.
@@ -70,8 +78,8 @@ export const diagonalEnd = { x: 1, y: 1 };
 // The dark "stage" surfaces used by immersive screens (Studio, Parsing) and by
 // the marketing site's dark sections — `--rz-stage*` on the web.
 export const stageSurfaces = {
-  bg: palette.slate900,
-  card: palette.slate800,
+  bg: palette.ink,
+  card: palette.inkSurface,
   border: palette.slate700,
   onDark: palette.slate50,
   onDarkMuted: palette.slate300,
@@ -87,6 +95,7 @@ export const radii = {
   tile: 10,     // --radius-lg
   cardSm: 12,
   card: 16,     // rounded-2xl — Card, the default surface
+  button: 10,   // design spec v5: primary, secondary and sign-in buttons
   pill: 999,    // rounded-full — the Dashboard's primary CTAs
 } as const;
 
@@ -96,6 +105,7 @@ export const radii = {
 // filters) into a style and add only colour/border on top.
 export const buttonSpacing = {
   minHeight: 44,    // touch target — the web's min-h-11
+  height: 52,       // design spec v5: primary buttons and inputs
   padX: 16,         // pill actions
   padXCompact: 12,  // chips and filters, which sit in wrapping rows
   iconGap: 6,       // icon ↔ label
@@ -207,21 +217,21 @@ export interface Theme {
 // The product's default and only web theme: slate-50 page, white cards.
 const light: Theme = {
   key: 'light',
-  bg: palette.slate50,
+  bg: palette.page,
   surface: palette.white,
   surfaceAlt: palette.slate100,
   border: palette.slate200,
   borderStrong: palette.slate300,
-  divider: palette.slate200,
-  text: palette.slate900,
+  divider: palette.slate300,
+  text: palette.ink,
   muted: palette.slate500,
 
   accent: palette.blue,
   accent2: palette.cyanText,
   accent2Fill: palette.cyan,
-  accentBg: 'rgba(37,99,235,0.10)',   // primary/10
-  accentRing: 'rgba(37,99,235,0.25)', // primary/25
-  accentSurface: '#F2F6FE',           // primary/5 over white
+  accentBg: 'rgba(37,99,255,0.10)',   // primary/10
+  accentRing: 'rgba(37,99,255,0.25)', // primary/25
+  accentSurface: palette.highlight,
 
   success: palette.greenText,
   successBg: 'rgba(34,197,94,0.10)',
@@ -241,7 +251,7 @@ const light: Theme = {
   tpPartnerBg: 'rgba(6,182,212,0.10)',
   tpSpoken: palette.green,
 
-  tabBar: 'rgba(255,255,255,0.97)',
+  tabBar: palette.white,
   statusBarStyle: 'dark',
   homeIndicator: 'rgba(15,23,42,0.85)',
   notch: palette.slate900,
@@ -286,7 +296,7 @@ const stage: Theme = {
   tpPartnerBg: 'rgba(34,211,238,0.14)',
   tpSpoken: palette.green,
 
-  tabBar: 'rgba(15,23,42,0.96)',
+  tabBar: palette.inkSurface,
   statusBarStyle: 'light',
   homeIndicator: 'rgba(248,250,252,0.55)',
   notch: '#000000',

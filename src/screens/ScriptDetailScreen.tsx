@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -12,11 +12,12 @@ import PickerSheet from '../components/PickerSheet';
 import ParseProgress from '../components/ParseProgress';
 import SelfTapeSheet, { type BlockedStart } from '../components/SelfTapeSheet';
 import { useToast } from '../components/Toast';
-import { BackButton } from '../components/Bits';
+import { MoreButton, NavBar } from '../components/Bits';
 import { useTheme } from '../ThemeContext';
 import { ApiError, Projects, Tts, Usage, Voices } from '../api';
 import { playBase64 } from '../lib/audio';
-import { creditsLabel, formatScriptTitle, isAllowanceFailure, isSpokenDialogue } from '../lib/format';
+import { creditsLabel, formatScriptTitle, isAllowanceFailure, isSpokenDialogue, nameCase } from '../lib/format';
+import { showMenu } from '../lib/menu';
 import { fonts, radii, palette, PRESS_OPACITY, controlChip } from '../theme';
 import type { ParsedLine, Project, RootStackParamList, UsageInfo, Voice, VoiceAssignment } from '../types';
 
@@ -44,6 +45,7 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [selfTapeOpen, setSelfTapeOpen] = useState(false);
+  const [showScript, setShowScript] = useState(false);
   const prevStatus = useRef<string | undefined>(undefined);
 
   const loadVoices = useCallback(() => {
@@ -228,78 +230,73 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
     );
 
   const chip = (label: string, tone: 'warning' | 'danger') => (
-    <View style={[styles.statusChip, { borderColor: tone === 'danger' ? theme.destructive : theme.warningFill, backgroundColor: tone === 'danger' ? theme.destructiveBg : theme.warningBg }]}>
+    <View style={[styles.statusChip, { backgroundColor: tone === 'danger' ? theme.destructiveBg : theme.warningBg }]}>
       <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone === 'danger' ? theme.destructive : theme.warning }} />
-      <Text style={{ fontFamily: fonts.bold, fontSize: 11.5, color: tone === 'danger' ? theme.destructive : theme.warning }}>{label}</Text>
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: tone === 'danger' ? theme.destructive : theme.warning }}>{label}</Text>
     </View>
   );
 
-  const Step = ({ n, label }: { n: number; label: string }) => (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <View style={[styles.stepNum, { backgroundColor: theme.accentBg }]}><Text style={{ fontFamily: fonts.bold, fontSize: 12, color: theme.accent }}>{n}</Text></View>
-      <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: theme.text }}>{label}</Text>
-    </View>
-  );
+  const roleInfo = () =>
+    Alert.alert(
+      'Your role(s)',
+      'Tap a character to play it. You can play more than one.' + (isLibrary ? '' : '\n\nChanging roles is free. If the new cast needs a character voiced for the first time, starting may use a credit.')
+    );
 
+  const menu = () =>
+    showMenu([
+      ...(!isLibrary ? [{ label: 'Edit lines', onPress: () => navigation.navigate('ScriptEditor', { id: projectId }) }] : []),
+      { label: 'View history', onPress: () => navigation.navigate('HistoryScript', { id: projectId }) },
+    ]);
+
+  // Design spec v5, screen 04: roles, scene partners with their voices, the
+  // script behind one row, and the two ways to start at the bottom.
   return (
     <Screen padded={false}>
-      <View style={styles.header}>
-        <BackButton onPress={() => navigation.goBack()} />
-        <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>{title}</Text>
-      </View>
+      <NavBar title="Rehearsal Setup" onBack={() => navigation.goBack()} right={<MoreButton onPress={menu} />} />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40, gap: 16 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40, gap: 16 }}>
         <View>
-          <Text style={[styles.h1, { color: theme.text }]}>{title}</Text>
+          <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">{title}</Text>
           {processing || failed ? (
             <View style={{ marginTop: 8 }}>
               {chip(processing ? 'Parsing your script…' : limitReached ? 'Paused — out of credits' : 'Parsing failed', processing || limitReached ? 'warning' : 'danger')}
             </View>
           ) : (
-            <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
-              {lines.length} lines · {speakers.length} characters: {speakers.join(', ')}
+            <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.muted, marginTop: 4 }}>
+              {speakers.length} character{speakers.length === 1 ? '' : 's'} · {lines.length} lines
             </Text>
           )}
           {overLimit && !processing && !failed ? (
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: theme.warning, marginTop: 10 }}>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.warning, marginTop: 10 }}>
               {isLibrary
                 ? "You're out of credits. Reherza Library scenes are always free to rehearse, so you can start this one as normal — scoring your performance afterwards is what needs credits."
                 : "You're out of credits. You can still rehearse this script with the lines it came with, but testing, previewing or generating new voices is paused until it resets — and any line you edit from now on will play as a silent read until then."}
             </Text>
           ) : null}
-          {/* Rendered only when they work — never a disabled primary. */}
-          {ready ? (
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
-              <GradientButton small label="Start Rehearsal" style={{ flex: 1 }} onPress={() => navigation.navigate('RehearsalRoom', { id: projectId })} />
-              <GradientButton small label="Self Tape" style={{ flex: 1 }} onPress={() => setSelfTapeOpen(true)} />
-            </View>
-          ) : null}
         </View>
 
         {processing ? (
-          <View style={[styles.banner, { backgroundColor: theme.warningBg, borderColor: theme.warningFill }]}>
+          <View style={[styles.banner, { backgroundColor: theme.warningBg }]}>
             <ParseProgress startedAt={project.parseStartedAt} />
           </View>
         ) : null}
 
         {failed ? (
-          <View style={[styles.banner, limitReached ? { backgroundColor: theme.warningBg, borderColor: theme.warningFill } : { backgroundColor: theme.destructiveBg, borderColor: theme.destructive }]}>
+          <View style={[styles.banner, { backgroundColor: limitReached ? theme.warningBg : theme.destructiveBg }]}>
             <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={[styles.bannerIcon, { backgroundColor: limitReached ? theme.warningBg : theme.destructiveBg }]}>
-                <Text style={{ fontSize: 17, color: limitReached ? theme.warning : theme.destructive }}>{limitReached ? '⚡' : '!'}</Text>
-              </View>
+              <Icon name={limitReached ? 'bolt' : 'warning'} size={22} color={limitReached ? theme.warning : theme.destructive} />
               <View style={{ flex: 1 }}>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: limitReached ? theme.warning : theme.destructive }}>
+                <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: limitReached ? theme.warning : theme.destructive }}>
                   {limitReached ? "You're out of credits" : "We couldn't read this script"}
                 </Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: theme.muted, marginTop: 2 }}>
+                <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 2 }}>
                   {project.parseError ||
                     (limitReached
                       ? 'Parsing stopped because you ran out of credits. Your script is saved.'
                       : "The file may be scanned, image-only, or in a format we don't recognise yet. Your upload is saved.")}
                 </Text>
                 {limitReached ? (
-                  <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: theme.muted, marginTop: 4 }}>
+                  <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
                     {canReprocessNow
                       ? 'Your script is saved and you have credits again — pick up where it stopped.'
                       : 'Your script is saved — parsing resumes when you retry after your limit resets.'}
@@ -307,9 +304,9 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
                 ) : null}
                 {project.rawScript && lines.length === 0 ? (
                   <View style={{ marginTop: 10 }}>
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.text }}>Your script text — nothing was lost</Text>
-                    <ScrollView nestedScrollEnabled style={{ maxHeight: 220, marginTop: 6, backgroundColor: theme.surfaceAlt, borderRadius: 8 }} contentContainerStyle={{ padding: 10 }}>
-                      <Text selectable style={{ fontFamily: fonts.medium, fontSize: 12, lineHeight: 18, color: theme.text }}>{project.rawScript}</Text>
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.text }}>Your script text — nothing was lost</Text>
+                    <ScrollView nestedScrollEnabled style={{ maxHeight: 220, marginTop: 6, backgroundColor: theme.surface, borderRadius: 8 }} contentContainerStyle={{ padding: 10 }}>
+                      <Text selectable style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.text }}>{project.rawScript}</Text>
                     </ScrollView>
                     <OutlineButton
                       small
@@ -341,114 +338,111 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
 
         {processing ? (
           <Card padding={20} style={{ alignItems: 'center' }}>
-            <View style={[styles.waitIcon, { backgroundColor: theme.surfaceAlt }]}><Text style={{ fontSize: 20 }}>⏳</Text></View>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: theme.text, marginBottom: 4 }}>Setup unlocks when parsing finishes</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: theme.muted, textAlign: 'center' }}>Choose your character and assign voices once your script is ready.</Text>
+            <Icon name="hourglass" size={24} color={theme.muted} style={{ marginBottom: 10 }} />
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.text, marginBottom: 4 }}>Setup unlocks when parsing finishes</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, textAlign: 'center' }}>Choose your character and assign voices once your script is ready.</Text>
           </Card>
         ) : null}
 
         {!processing && !failed ? (
-          <Card padding={18}>
-            <Step n={1} label="I am playing…" />
-            <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, color: theme.muted, marginTop: 4, marginBottom: 12 }}>tap to add or remove roles — you can play more than one</Text>
+          <Card padding={16}>
+            <View style={styles.cardHead}>
+              <Text style={[styles.cardTitle, { color: theme.text }]}>Your role(s)</Text>
+              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={roleInfo} accessibilityRole="button" accessibilityLabel="About choosing roles" style={styles.icon44}>
+                <Icon name="info" size={20} color={theme.muted} />
+              </TouchableOpacity>
+            </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {speakers.map((s) => {
-                const on = roles.includes(s);
+              {speakers.map((sp) => {
+                const on = roles.includes(sp);
                 return (
                   <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                    key={s}
-                    onPress={() => toggleRole(s)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: on }}
-                    style={[styles.roleChip, { backgroundColor: on ? theme.accent : theme.surface, borderColor: on ? theme.accent : theme.border }]}
+                    key={sp}
+                    onPress={() => toggleRole(sp)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: on }}
+                    accessibilityLabel={nameCase(sp)}
+                    style={[styles.roleChip, { backgroundColor: on ? theme.accent : theme.surfaceAlt }]}
                   >
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: on ? palette.white : theme.text }}>{s}</Text>
+                    {on ? <Icon name="check" size={15} color={palette.white} /> : null}
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: on ? palette.white : theme.text }}>{nameCase(sp)}</Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
-            {!isLibrary ? (
-              <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, lineHeight: 16, color: theme.muted, marginTop: 12 }}>
-                Changing roles is free. If the new cast needs a character voiced for the first time, starting may use a credit.
-              </Text>
-            ) : null}
           </Card>
         ) : null}
 
         {!processing && !failed && me && others.length > 0 ? (
-          <Card padding={18}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Step n={2} label="Assign voices" />
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={testVoice} disabled={testing || overLimit} accessibilityRole="button" style={[styles.smallBtn, { borderColor: theme.accentRing, opacity: overLimit ? 0.5 : 1 }]}>
-                <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.accent }}>{testing ? 'Playing…' : '🔊 Test Voice'}</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, color: theme.muted, marginTop: 6, marginBottom: 12 }}>
-              Tap <Text style={{ fontFamily: fonts.semibold, color: theme.text }}>Test Voice</Text> to confirm you can hear your scene partner before you start.
-            </Text>
-            <View style={{ gap: 14 }}>
-              {others.map((s) => {
-                const a = assignmentOf(s);
-                const v = a ? voices.find((x) => x.voiceId === a.voiceId) : null;
-                return (
-                  <View key={s}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: theme.text }}>{s}</Text>
-                      {a ? (
-                        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => preview(a.voiceId)} disabled={!!previewing || overLimit} accessibilityRole="button" style={{ minHeight: 32, justifyContent: 'center', opacity: overLimit ? 0.5 : 1 }}>
-                          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.accent }}>{previewing === a.voiceId ? 'Playing…' : '▶ Preview'}</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setPicking(s)} accessibilityRole="button" accessibilityLabel={`Voice for ${s}`} style={[styles.select, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                      <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.regular, fontSize: 14, color: a ? theme.text : theme.muted }}>
-                        {a ? (v ? `${v.name} · ${v.gender ?? ''} / ${v.accent ?? ''}` : a.voiceName) : 'Choose a voice…'}
-                      </Text>
-                      <Feather name="chevron-down" size={16} color={theme.muted} />
+          <Card padding={16}>
+            <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 4 }]}>Scene partners</Text>
+            {others.map((sp, i) => {
+              const a = assignmentOf(sp);
+              const v = a ? voices.find((x) => x.voiceId === a.voiceId) : null;
+              const detail = v ? [v.gender, v.accent].filter(Boolean).map((t) => nameCase(t!)).join(' · ') : '';
+              return (
+                <View key={sp} style={[styles.partner, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: theme.text }}>{nameCase(sp)}</Text>
+                    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setPicking(sp)} accessibilityRole="button" accessibilityLabel={`Voice for ${nameCase(sp)}: ${a ? v?.name ?? a.voiceName : 'not chosen'}`} style={styles.voiceRow}>
+                      <Text numberOfLines={1} style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.accent }}>{a ? v?.name ?? a.voiceName : 'Choose a voice'}</Text>
+                      <Icon name="down" size={14} color={theme.accent} />
                     </TouchableOpacity>
+                    {detail ? <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>{detail}</Text> : null}
                   </View>
-                );
-              })}
-            </View>
+                  {a ? (
+                    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => preview(a.voiceId)} disabled={!!previewing || overLimit} accessibilityRole="button" accessibilityLabel={`Preview ${v?.name ?? a.voiceName}`} style={[styles.icon44, { opacity: overLimit ? 0.5 : 1 }]}>
+                      {previewing === a.voiceId ? <ActivityIndicator color={theme.accent} /> : <Icon name="play" size={28} color={theme.accent} />}
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              );
+            })}
+            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={testVoice} disabled={testing || overLimit} accessibilityRole="button" accessibilityHint="Plays a short line so you can check you can hear your scene partner" style={[styles.testAudio, { borderTopColor: theme.divider, opacity: overLimit ? 0.5 : 1 }]}>
+              <Icon name="speaker" size={18} color={theme.accent} />
+              <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.accent }}>{testing ? 'Playing…' : 'Test audio'}</Text>
+            </TouchableOpacity>
           </Card>
         ) : null}
 
-        {!processing && !failed && !me ? (
-          <Text style={[styles.hint, { color: theme.muted }]}>Select your character above to continue</Text>
-        ) : !processing && !failed && !ready && others.length > 0 ? (
-          <Text style={[styles.hint, { color: theme.muted }]}>Assign a voice to each character to begin</Text>
+        {lines.length ? (
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setShowScript((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: showScript }}>
+            <Card padding={16} style={styles.scriptRow}>
+              <Icon name="doc" size={20} color={theme.accent} />
+              <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 17, color: theme.text }}>{isLibrary ? 'View script' : 'View & edit script'}</Text>
+              <Icon name={showScript ? 'down' : 'forward'} size={16} color={theme.muted} />
+            </Card>
+          </TouchableOpacity>
         ) : null}
 
-        {lines.length ? (
+        {lines.length && showScript ? (
           <Card padding={0}>
-            <View style={[styles.dialogueHead, { borderBottomColor: theme.border }]}>
-              <View>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: theme.text }}>Full Dialogue</Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>{lines.length} lines total</Text>
-              </View>
+            <View style={[styles.dialogueHead, { borderBottomColor: theme.divider }]}>
+              <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>{lines.length} lines total</Text>
               {!isLibrary ? (
-                <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptEditor', { id: projectId })} accessibilityRole="button" style={{ minHeight: 36, justifyContent: 'center' }}>
-                  <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.accent }}>✎ Edit lines</Text>
+                <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptEditor', { id: projectId })} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}>
+                  <Icon name="pencil" size={15} color={theme.accent} />
+                  <Text style={{ fontFamily: fonts.medium, fontSize: 15, color: theme.accent }}>Edit lines</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
             {!isLibrary ? (
-              <View style={[styles.selectBar, { borderBottomColor: theme.border }]}>
+              <View style={[styles.selectBar, { borderBottomColor: theme.divider }]}>
                 <TouchableOpacity activeOpacity={PRESS_OPACITY}
                   onPress={() => setSelected(allSelected ? new Set() : new Set(lines.map((l) => l.lineIndex)))}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: allSelected }}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}
                 >
                   <Box on={allSelected} />
-                  <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted }}>{allSelected ? 'Clear all' : 'Select all'}</Text>
+                  <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: theme.muted }}>{allSelected ? 'Clear all' : 'Select all'}</Text>
                 </TouchableOpacity>
                 {selected.size > 0 ? (
                   <>
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.text }}>{selected.size} selected</Text>
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.text }}>{selected.size} selected</Text>
                     <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void confirmDelete([...selected])} disabled={deleting} accessibilityRole="button" style={[styles.delBtn, { backgroundColor: theme.destructive }]}>
-                      <Feather name="trash-2" size={13} color={palette.white} />
-                      <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: palette.white }}>{deleting ? 'Deleting…' : `Delete Selected (${selected.size})`}</Text>
+                      <Icon name="trash" size={14} color={palette.white} />
+                      <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.white }}>{deleting ? 'Deleting…' : `Delete Selected (${selected.size})`}</Text>
                     </TouchableOpacity>
                   </>
                 ) : null}
@@ -458,7 +452,7 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
               const mine = roles.includes(l.speaker);
               const on = selected.has(l.lineIndex);
               return (
-                <View key={l.lineIndex} style={[styles.line, { backgroundColor: on ? theme.accentBg : i % 2 ? theme.surfaceAlt : 'transparent' }]}>
+                <View key={l.lineIndex} style={[styles.line, { backgroundColor: on ? theme.accentBg : 'transparent' }, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
                   {!isLibrary ? (
                     <TouchableOpacity activeOpacity={PRESS_OPACITY} hitSlop={4}
                       onPress={() => setSelected((p) => { const n = new Set(p); if (n.has(l.lineIndex)) n.delete(l.lineIndex); else n.add(l.lineIndex); return n; })}
@@ -470,14 +464,15 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
                       <Box on={on} />
                     </TouchableOpacity>
                   ) : null}
-                  <Text numberOfLines={2} style={{ width: 84, fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.5, color: mine ? theme.accent : theme.muted, paddingTop: 2 }}>
-                    {l.speaker.toUpperCase()}
-                    {mine ? <Text style={{ fontFamily: fonts.regular, letterSpacing: 0, opacity: 0.6 }}> (you)</Text> : null}
-                  </Text>
-                  <Text style={{ flex: 1, fontFamily: mine ? fonts.medium : fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.text, opacity: mine ? 1 : 0.85 }}>{l.text}</Text>
+                  <View style={{ flex: 1, paddingVertical: 2 }}>
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: mine ? theme.accent : theme.muted }}>
+                      {nameCase(l.speaker)}{mine ? ' (you)' : ''}
+                    </Text>
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: theme.text }}>{l.text}</Text>
+                  </View>
                   {!isLibrary ? (
                     <TouchableOpacity activeOpacity={PRESS_OPACITY} hitSlop={4} onPress={() => void confirmDelete([l.lineIndex])} disabled={deleting} accessibilityRole="button" accessibilityLabel="Delete line" style={styles.boxHit}>
-                      <Feather name="trash-2" size={15} color={theme.muted} />
+                      <Icon name="trash" size={17} color={theme.muted} />
                     </TouchableOpacity>
                   ) : null}
                 </View>
@@ -485,13 +480,27 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
             })}
           </Card>
         ) : null}
+
+        {!processing && !failed && !me ? (
+          <Text style={[styles.hint, { color: theme.muted }]}>Select your character above to continue</Text>
+        ) : !processing && !failed && !ready && others.length > 0 ? (
+          <Text style={[styles.hint, { color: theme.muted }]}>Assign a voice to each character to begin</Text>
+        ) : null}
+
+        {/* Rendered only when they work — never a disabled primary. */}
+        {ready ? (
+          <View style={{ gap: 12 }}>
+            <GradientButton label="Start Rehearsal" onPress={() => navigation.navigate('RehearsalRoom', { id: projectId })} />
+            <OutlineButton icon="video" label="Record Self-Tape" onPress={() => setSelfTapeOpen(true)} />
+          </View>
+        ) : null}
       </ScrollView>
 
       <PickerSheet
         open={!!picking}
-        title={picking ? `Voice for ${picking}` : ''}
+        title={picking ? `Voice for ${nameCase(picking)}` : ''}
         value={picking ? assignmentOf(picking)?.voiceId ?? null : null}
-        options={voices.map((v) => ({ value: v.voiceId, label: `${v.name} · ${v.gender ?? ''} / ${v.accent ?? ''}` }))}
+        options={voices.map((v) => ({ value: v.voiceId, label: `${v.name} · ${[v.gender, v.accent].filter(Boolean).map((t) => nameCase(t!)).join(' · ')}` }))}
         onPick={(id) => { if (picking) void changeVoice(picking, id); }}
         onClose={() => setPicking(null)}
       />
@@ -509,27 +518,28 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
 function Box({ on }: { on: boolean }) {
   const { theme } = useTheme();
   return (
-    <View style={{ width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: on ? theme.accent : theme.borderStrong, backgroundColor: on ? theme.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-      {on ? <Feather name="check" size={12} color={palette.white} /> : null}
+    <View style={{ width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: on ? theme.accent : theme.borderStrong, backgroundColor: on ? theme.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+      {on ? <Icon name="check" size={13} color={palette.white} /> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 8 },
-  h1: { fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5 },
-  statusChip: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderWidth: 1, borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 3 },
-  banner: { borderWidth: 1, borderRadius: radii.card, padding: 16 },
-  bannerIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  waitIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
-  stepNum: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  roleChip: { ...controlChip, borderWidth: 1 },
-  smallBtn: { ...controlChip, borderWidth: 1 },
-  select: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: radii.field, paddingHorizontal: 12, minHeight: 44 },
-  hint: { fontFamily: fonts.regular, fontSize: 12, textAlign: 'center' },
-  dialogueHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1 },
-  selectBar: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingHorizontal: 16, paddingVertical: 4, borderBottomWidth: 1 },
-  delBtn: { ...controlChip },
+  h1: { fontFamily: fonts.bold, fontSize: 28, letterSpacing: -0.5 },
+  statusChip: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 4 },
+  banner: { borderRadius: radii.card, padding: 16 },
+  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: -8, marginBottom: 4 },
+  cardTitle: { fontFamily: fonts.semibold, fontSize: 17 },
+  icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  roleChip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, minWidth: 88, paddingHorizontal: 16, borderRadius: radii.button },
+  partner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
+  voiceRow: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 32 },
+  testAudio: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, marginTop: 4, borderTopWidth: StyleSheet.hairlineWidth },
+  scriptRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  hint: { fontFamily: fonts.regular, fontSize: 13, textAlign: 'center' },
+  dialogueHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  selectBar: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingHorizontal: 16, paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth },
+  delBtn: { ...controlChip, borderRadius: radii.button },
   line: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 8 },
-  boxHit: { width: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
+  boxHit: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
 });

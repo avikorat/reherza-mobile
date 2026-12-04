@@ -1,6 +1,9 @@
 import React from 'react';
-import { Text, StyleSheet, TouchableOpacity, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { Text, StyleSheet, TouchableOpacity, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import Icon from './Icon';
+import type { IconName } from './icons';
+import { useTheme } from '../ThemeContext';
 import {
   brandGradient,
   brandGradientLocations,
@@ -18,21 +21,40 @@ interface GradientButtonProps {
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
+  /** Leading glyph, e.g. `plus` on New Script. */
+  icon?: IconName;
   small?: boolean;
   disabled?: boolean;
 }
 
-// The primary action, everywhere. This is the web's `.btn-brand` — the blue→cyan
-// sweep, 700 weight, 0.02em tracking — on the Dashboard's `rounded-full` pill.
-// It is the only place the brand gradient appears on a control.
+// The primary action: the brand gradient (#2367EA → #07B3D5), 52 pt tall with
+// 10 pt corners and no shadow (design spec v5). Disabled is a plain grey
+// button, not a faded gradient, so it never reads as tappable.
 export default function GradientButton({
   label,
   onPress,
   style,
   textStyle,
+  icon,
   small,
   disabled,
 }: GradientButtonProps) {
+  const { theme } = useTheme();
+  const body = (
+    <>
+      {icon ? <Icon name={icon} size={18} color={disabled ? theme.muted : palette.white} /> : null}
+      <Text
+        style={[styles.label, small && styles.labelSmall, disabled && { color: theme.muted }, textStyle]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.85}
+        maxFontSizeMultiplier={1.3}
+      >
+        {label}
+      </Text>
+    </>
+  );
+  const box = [styles.box, { minHeight: small ? buttonSpacing.minHeight : buttonSpacing.height }];
   return (
     <TouchableOpacity activeOpacity={PRESS_OPACITY}
       onPress={onPress}
@@ -40,40 +62,29 @@ export default function GradientButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(disabled) }}
-      style={[styles.wrap, disabled && styles.disabled, style]}
+      style={[styles.wrap, style]}
     >
-      <LinearGradient
-        colors={brandGradient}
-        locations={brandGradientLocations}
-        start={gradientStart}
-        end={gradientEnd}
-        style={[styles.grad, { paddingVertical: small ? 13 : 16 }]}
-      >
-        <Text style={[styles.label, small && styles.labelSmall, textStyle]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} maxFontSizeMultiplier={1.3}>{label}</Text>
-      </LinearGradient>
+      {disabled ? (
+        <View style={[box, { backgroundColor: theme.key === 'stage' ? theme.surfaceAlt : palette.slate200 }]}>{body}</View>
+      ) : (
+        <LinearGradient colors={brandGradient} locations={brandGradientLocations} start={gradientStart} end={gradientEnd} style={box}>
+          {body}
+        </LinearGradient>
+      )}
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    borderRadius: radii.pill,
-    // `0 6px 16px hsl(primary / 0.28)` — the web's hover elevation, which on
-    // touch reads better as the button's resting state.
-    shadowColor: palette.blue,
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 5,
-  },
-  disabled: { opacity: 0.5, shadowOpacity: 0, elevation: 0 },
-  grad: {
-    borderRadius: radii.pill,
+  wrap: { borderRadius: radii.button },
+  box: {
+    borderRadius: radii.button,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: buttonSpacing.minHeight,
+    gap: 8,
     paddingHorizontal: buttonSpacing.padX,
   },
-  label: { color: palette.white, fontFamily: fonts.bold, fontSize: 16, letterSpacing: 0.3 },
-  labelSmall: { fontSize: 14 },
+  label: { color: palette.white, fontFamily: fonts.semibold, fontSize: 17 },
+  labelSmall: { fontSize: 15 },
 });

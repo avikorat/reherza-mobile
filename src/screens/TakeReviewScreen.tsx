@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Sharing from 'expo-sharing';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -103,7 +103,7 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
   return (
     <Screen>
       <View style={styles.header}>
-        <HeaderAction icon="chevron-left" label="Back to script" color={theme.muted} onPress={exit} />
+        <HeaderAction icon="back" label="Back to script" color={theme.muted} onPress={exit} />
         <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.text }}>Review take</Text>
         <View style={{ width: 60 }} />
       </View>
@@ -118,7 +118,7 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}
         >
-          <Feather name={playing ? 'pause' : 'play'} size={22} color={palette.white} />
+          <Icon name={playing ? 'pauseFill' : 'playFill'} size={22} color={palette.white} />
         </TouchableOpacity>
         <Text style={styles.duration}>{clock}</Text>
       </View>
@@ -131,14 +131,14 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
             ? 'Saving to your account…'
             : kept
               ? offline
-                ? "Kept on this phone. You're offline: save it to your account from History → On this phone once you're back online."
+                ? "Kept on this phone. You're offline: save it to your account from History › On this device once you're back online."
                 : 'Kept on this phone. Save it to your account to have it on any device too.'
               : 'Not saved yet — this take is only on this device until you save it.'}
       </Text>
 
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 16, marginBottom: 12 }}>
-        <OutlineButton label="↺ New take" flex onPress={newTake} />
-        <OutlineButton secondary label="⬇ Export video" flex onPress={() => void exportTape()} />
+        <OutlineButton icon="redo" label="New take" flex onPress={newTake} />
+        <OutlineButton secondary icon="share" label="Export video" flex onPress={() => void exportTape()} />
       </View>
       {saving ? (
         <View style={{ paddingVertical: 16, marginBottom: 8, alignItems: 'center' }}>
@@ -148,7 +148,7 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
           </Text>
         </View>
       ) : (
-        <GradientButton label={saved ? '✓ Saved' : kept ? 'Save to account' : 'Save take'} disabled={saved || offline} onPress={() => void save()} style={[{ marginBottom: 8 }, (saved || offline) && { opacity: 0.7 }]} />
+        <GradientButton icon={saved ? 'check' : undefined} label={saved ? 'Saved' : kept ? 'Save to account' : 'Save take'} disabled={saved || offline} onPress={() => void save()} style={[{ marginBottom: 8 }, (saved || offline) && { opacity: 0.7 }]} />
       )}
     </Screen>
   );

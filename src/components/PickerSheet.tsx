@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal, View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Icon from './Icon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../ThemeContext';
 import { fonts, PRESS_OPACITY } from '../theme';
@@ -35,7 +35,7 @@ export default function PickerSheet<T extends string>({
                 style={[styles.row, { borderTopColor: theme.divider }]}
               >
                 <Text style={{ flex: 1, fontFamily: on ? fonts.bold : fonts.regular, fontSize: 14.5, color: on ? theme.accent : theme.text }}>{o.label}</Text>
-                {on ? <Feather name="check" size={18} color={theme.accent} /> : null}
+                {on ? <Icon name="check" size={18} color={theme.accent} /> : null}
               </TouchableOpacity>
             );
           })}

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, Linking } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
 import { WebView } from 'react-native-webview';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
@@ -32,7 +32,7 @@ export default function LegalScreen({ navigation, route }: Props) {
     return (
       <Screen>
         <View style={styles.fallback}>
-          <Feather name="file-text" size={32} color={theme.muted} />
+          <Icon name="doc" size={32} color={theme.muted} />
           <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>
             Document not found
           </Text>
@@ -113,7 +113,7 @@ function Reader({ doc, onBack, onOpenDoc }: { doc: LegalDocument; onBack: () => 
 
       {failed ? (
         <View style={styles.fallback}>
-          <Feather name="wifi-off" size={32} color={theme.muted} />
+          <Icon name="wifiOff" size={32} color={theme.muted} />
           <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>
             Couldn't load this document
           </Text>
@@ -123,7 +123,7 @@ function Reader({ doc, onBack, onOpenDoc }: { doc: LegalDocument; onBack: () => 
           </Text>
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
             <OutlineButton
-              icon="refresh-cw"
+              icon="refresh"
               label="Try again"
               small
               onPress={() => {
@@ -133,7 +133,7 @@ function Reader({ doc, onBack, onOpenDoc }: { doc: LegalDocument; onBack: () => 
             />
             <OutlineButton
               secondary
-              icon="external-link"
+              icon="external"
               label="Open in browser"
               small
               onPress={() => Linking.openURL(url).catch(() => {})}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity, Pressable, Animated, Easing, AccessibilityInfo } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Icon from './Icon';
+import type { IconName } from './icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CommonActions, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -14,7 +15,7 @@ import type { RootStackParamList } from '../types';
 const initials = (name?: string) =>
   (name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('') || 'U';
 
-type Item = { icon: keyof typeof Feather.glyphMap; label: string; onPress: () => void; danger?: boolean };
+type Item = { icon: IconName; label: string; onPress: () => void; danger?: boolean };
 
 // The web's AccountMenu: an initials chip that opens the account destinations.
 // On a phone the dropdown becomes a bottom sheet — the platform's own pattern
@@ -56,14 +57,14 @@ export default function AccountMenu() {
   const go = (fn: () => void) => () => { setOpen(false); setTimeout(fn, reduceMotion.current ? 0 : 190); };
   const items: Array<Item | 'sep'> = [
     { icon: 'home', label: 'Dashboard', onPress: go(() => navigation.navigate('Main', { screen: 'Home' })) },
-    { icon: 'clock', label: 'History', onPress: go(() => navigation.navigate('Main', { screen: 'History' })) },
+    { icon: 'history', label: 'History', onPress: go(() => navigation.navigate('Main', { screen: 'History' })) },
     { icon: 'settings', label: 'Settings', onPress: go(() => navigation.navigate('Main', { screen: 'Settings' })) },
-    { icon: 'credit-card', label: 'Billing', onPress: go(() => navigation.navigate('Billing')) },
-    { icon: 'help-circle', label: 'How it works', onPress: go(() => setTutorial(true)) },
-    ...(feedbackOn ? [{ icon: 'message-square' as const, label: 'Send feedback', onPress: go(() => navigation.navigate('Feedback', { source: 'manual' })) }] : []),
+    { icon: 'card', label: 'Billing', onPress: go(() => navigation.navigate('Billing')) },
+    { icon: 'help', label: 'How it works', onPress: go(() => setTutorial(true)) },
+    ...(feedbackOn ? [{ icon: 'message' as const, label: 'Send feedback', onPress: go(() => navigation.navigate('Feedback', { source: 'manual' })) }] : []),
     'sep',
     {
-      icon: 'log-out',
+      icon: 'logout',
       label: 'Sign out',
       danger: true,
       onPress: go(async () => {
@@ -119,9 +120,9 @@ export default function AccountMenu() {
                 android_ripple={{ color: theme.accentBg }}
                 style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surfaceAlt }]}
               >
-                <Feather name={it.icon} size={19} color={it.danger ? theme.destructive : theme.muted} />
+                <Icon name={it.icon} size={19} color={it.danger ? theme.destructive : theme.muted} />
                 <Text style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 15, color: it.danger ? theme.destructive : theme.text }}>{it.label}</Text>
-                {!it.danger ? <Feather name="chevron-right" size={17} color={theme.borderStrong} /> : null}
+                {!it.danger ? <Icon name="forward" size={15} color={theme.borderStrong} /> : null}
               </Pressable>
             )
           )}

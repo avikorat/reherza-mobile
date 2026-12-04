@@ -9,6 +9,8 @@ import OutlineButton from '../components/OutlineButton';
 import PickerSheet from '../components/PickerSheet';
 import { useToast } from '../components/Toast';
 import { BackButton, HeaderAction } from '../components/Bits';
+import Icon from '../components/Icon';
+import type { IconName } from '../components/icons';
 import { useTheme } from '../ThemeContext';
 import { ApiError, Projects } from '../api';
 import { creditsLabel, formatScriptTitle, spokenDialogueCount } from '../lib/format';
@@ -337,7 +339,7 @@ export default function ScriptEditorScreen({ navigation, route }: Props) {
       <View style={styles.header}>
         <BackButton onPress={() => navigation.goBack()} />
         <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>Edit lines</Text>
-        <HeaderAction label={reprocessing ? 'Reprocessing…' : '↻ Reprocess'} onPress={reprocess} disabled={reprocessing} />
+        <HeaderAction icon={reprocessing ? undefined : 'refresh'} label={reprocessing ? 'Reprocessing…' : 'Reprocess'} onPress={reprocess} disabled={reprocessing} />
       </View>
 
       <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 110, gap: 12 }}>
@@ -400,9 +402,9 @@ export default function ScriptEditorScreen({ navigation, route }: Props) {
                   })}
                 </View>
                 <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginLeft: 'auto' }}>#{i + 1}</Text>
-                <IconBtn label="↑" a11y="Move up" disabled={i === 0 || isFiltered} onPress={() => move(i, -1)} />
-                <IconBtn label="↓" a11y="Move down" disabled={isLast || isFiltered} onPress={() => move(i, 1)} />
-                <IconBtn label="✕" a11y="Delete line" onPress={() => remove(i)} />
+                <IconBtn icon="up" a11y="Move up" disabled={i === 0 || isFiltered} onPress={() => move(i, -1)} />
+                <IconBtn icon="down" a11y="Move down" disabled={isLast || isFiltered} onPress={() => move(i, 1)} />
+                <IconBtn icon="close" a11y="Delete line" onPress={() => remove(i)} />
               </View>
 
               {fieldLabel('DIALOGUE')}
@@ -444,11 +446,11 @@ export default function ScriptEditorScreen({ navigation, route }: Props) {
                   {/* ponytail: −/+ in 5% steps stands in for the web's range slider. */}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                     <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>Intensity</Text>
-                    <IconBtn label="−" a11y="Less intense" onPress={() => update(line.clientId, { intensity: Math.max(0, Math.round(((line.intensity ?? 0.5) - 0.05) * 100) / 100) })} />
+                    <IconBtn icon="minus" a11y="Less intense" onPress={() => update(line.clientId, { intensity: Math.max(0, Math.round(((line.intensity ?? 0.5) - 0.05) * 100) / 100) })} />
                     <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: theme.surfaceAlt, overflow: 'hidden' }}>
                       <View style={{ width: `${(line.intensity ?? 0.5) * 100}%`, height: '100%', backgroundColor: theme.accent }} />
                     </View>
-                    <IconBtn label="+" a11y="More intense" onPress={() => update(line.clientId, { intensity: Math.min(1, Math.round(((line.intensity ?? 0.5) + 0.05) * 100) / 100) })} />
+                    <IconBtn icon="plus" a11y="More intense" onPress={() => update(line.clientId, { intensity: Math.min(1, Math.round(((line.intensity ?? 0.5) + 0.05) * 100) / 100) })} />
                     <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted, width: 36, textAlign: 'right' }}>{Math.round((line.intensity ?? 0.5) * 100)}%</Text>
                   </View>
                   <TextInput value={line.deliveryNote} onChangeText={(v) => update(line.clientId, { deliveryNote: v })} placeholder="Delivery note — how to read it (subtext, beat)…" placeholderTextColor={theme.muted} multiline style={box({ color: theme.muted })} />
@@ -520,11 +522,11 @@ function Chip({ on, label, count, onPress, muted }: { on: boolean; label: string
   );
 }
 
-function IconBtn({ label, a11y, onPress, disabled }: { label: string; a11y: string; onPress: () => void; disabled?: boolean }) {
+function IconBtn({ icon, a11y, onPress, disabled }: { icon: IconName; a11y: string; onPress: () => void; disabled?: boolean }) {
   const { theme } = useTheme();
   return (
     <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={a11y} hitSlop={6} style={[styles.iconBtn, { borderColor: theme.border, opacity: disabled ? 0.3 : 1 }]}>
-      <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.muted }}>{label}</Text>
+      <Icon name={icon} size={14} color={theme.muted} />
     </TouchableOpacity>
   );
 }

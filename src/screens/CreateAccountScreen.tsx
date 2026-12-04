@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Platform, TextInput } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
 import Screen from '../components/Screen';
 import Card from '../components/Card';
 import Field from '../components/Field';
 import GradientButton from '../components/GradientButton';
-import GoogleMark from '../components/GoogleMark';
-import { Logo } from '../components/Bits';
+import SocialButtons from '../components/SocialButtons';
+import { BackButton, Logo } from '../components/Bits';
 import { useTheme } from '../ThemeContext';
 import { useAuth } from '../AuthContext';
 import { ApiError, Auth, Waitlist } from '../api';
@@ -15,7 +15,7 @@ import { CognitoError } from '../lib/cognito';
 import { useSocialAuth } from '../lib/socialAuth';
 import { LEGAL_DOCUMENTS } from '../legal';
 import { toE164 } from '../lib/format';
-import { fonts, radii, palette, PRESS_OPACITY, controlPill } from '../theme';
+import { fonts, radii, palette, PRESS_OPACITY } from '../theme';
 import type { RootStackParamList } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'CreateAccount'>;
@@ -45,7 +45,7 @@ export default function CreateAccountScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const { signUp, signInWithCognito } = useAuth();
   const [form, setForm] = useState({ first: '', last: '', email: '', phone: '', password: '' });
-  const [errors, setErrors] = useState<Partial<Record<'first' | 'email' | 'phone' | 'password' | 'legal' | 'form', string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<'first' | 'email' | 'phone' | 'password' | 'legal' | 'form' | 'social', string>>>({});
   const [busy, setBusy] = useState(false);
   // Explicit, unticked-by-default consent; the server enforces it too.
   const [accepted, setAccepted] = useState(false);
@@ -74,20 +74,20 @@ export default function CreateAccountScreen({ navigation }: Props) {
   // A first-time Google/Apple sign-in creates an account, so it needs the
   // same acceptance first.
   const requireAcceptance = (): boolean => {
-    if (accepted) return true;
-    setErrors({ legal: 'You must accept the agreements below to continue' });
+    if (accepted) { setErrors({}); return true; }
+    setErrors({ legal: 'You must accept the agreements to continue', social: 'Tick the agreement box above first.' });
     return false;
   };
   const onSocialToken = async (idToken: string) => {
     await signInWithCognito(idToken);
     navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
   };
-  const onSocialError = (e: Error) => setErrors({ form: e.message });
+  const onSocialError = (e: Error) => setErrors({ social: e.message });
   const google = useSocialAuth('Google', onSocialToken, onSocialError);
   const apple = useSocialAuth('SignInWithApple', onSocialToken, onSocialError);
-  // Release builds hide social sign-in unless it is configured, and on iOS
-  // Google is only offered alongside Sign in with Apple (App Store 4.8).
-  const showSocial = __DEV__ || (google.available && (Platform.OS !== 'ios' || apple.available));
+  // Release builds hide social sign-in unless it is configured. Google and
+  // Apple are offered together on both platforms (App Store 4.8).
+  const showSocial = __DEV__ || (google.available && apple.available);
 
   const submit = async () => {
     const e: typeof errors = {};
@@ -121,34 +121,39 @@ export default function CreateAccountScreen({ navigation }: Props) {
 
   const err = (k: keyof typeof errors) => (errors[k] ? <Text style={[styles.fieldError, { color: theme.destructive }]}>{errors[k]}</Text> : null);
 
+  // Design spec v5, screen 12: the Sign In layout with the sign-up fields the
+  // server requires (first and last name, phone) and the terms box kept.
   return (
-    <Screen keyboardAvoiding>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 24 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-        <View style={{ alignItems: 'center', marginBottom: 28 }}>
-          <Logo size={22} />
-          <Text style={[styles.h1, { color: theme.text }]}>Create your account</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted, marginTop: 4 }}>Start rehearsing out loud</Text>
+    <Screen keyboardAvoiding padded={false}>
+      <View style={{ paddingHorizontal: 8 }}>
+        <BackButton label="Sign in" onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('SignIn'))} />
+      </View>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32, gap: 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        <View style={{ alignItems: 'center', marginBottom: 8 }}>
+          <Logo height={40} />
+          <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">Create your account</Text>
         </View>
 
         {signupOpen === false ? (
-          <Card padding={22} style={{ gap: 14 }}>
+          <Card padding={20} style={{ gap: 14 }}>
             <View style={{ alignItems: 'center' }}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 15.5, color: theme.text }}>Signups are full right now</Text>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, color: theme.muted, textAlign: 'center', marginTop: 4 }}>
+              <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: theme.text }}>Signups are full right now</Text>
+              <Text style={{ fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: theme.muted, textAlign: 'center', marginTop: 4 }}>
                 We've hit our current capacity. Join the waitlist and we'll email you the moment a spot opens up.
               </Text>
             </View>
             {joined ? (
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: theme.success, textAlign: 'center' }}>You're on the list — we'll be in touch. ✨</Text>
+              <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.success, textAlign: 'center' }}>You're on the list. We'll be in touch.</Text>
             ) : (
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <TextInput
                   value={waitlistEmail}
                   onChangeText={setWaitlistEmail}
-                  placeholder="you@example.com"
+                  placeholder="Email address"
                   placeholderTextColor={theme.muted}
                   keyboardType="email-address"
                   autoCapitalize="none"
+                  autoComplete="email"
                   accessibilityLabel="Email"
                   style={[styles.inline, { borderColor: theme.border, color: theme.text, backgroundColor: theme.surface }]}
                 />
@@ -158,59 +163,29 @@ export default function CreateAccountScreen({ navigation }: Props) {
             {err('form')}
           </Card>
         ) : (
-          <Card padding={22} style={{ gap: 14 }}>
-            {showSocial ? (
-              <>
-                <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                  accessibilityRole="button"
-                  onPress={() => { if (requireAcceptance() && google.available) google.prompt(); }}
-                  style={[styles.social, { borderColor: theme.border, backgroundColor: theme.surface }]}
-                >
-                  {google.busy ? <ActivityIndicator size="small" color={theme.accent} /> : (
-                    <>
-                      <GoogleMark size={17} />
-                      <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: theme.text }}>Sign up with Google</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-                {Platform.OS === 'ios' ? (
-                  <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                    accessibilityRole="button"
-                    onPress={() => { if (requireAcceptance() && apple.available) apple.prompt(); }}
-                    style={[styles.social, { backgroundColor: theme.key === 'stage' ? '#fff' : '#000', borderColor: 'transparent' }]}
-                  >
-                    {apple.busy ? <ActivityIndicator size="small" color={theme.key === 'stage' ? '#000' : '#fff'} /> : (
-                      <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: theme.key === 'stage' ? '#000' : '#fff' }}> Sign up with Apple</Text>
-                    )}
-                  </TouchableOpacity>
-                ) : null}
-                <View style={styles.divider}>
-                  <View style={[styles.rule, { backgroundColor: theme.border }]} />
-                  <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>or</Text>
-                  <View style={[styles.rule, { backgroundColor: theme.border }]} />
-                </View>
-              </>
-            ) : null}
-
+          <>
             <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={{ flex: 1 }}><Field label="First Name" value={form.first} onChangeText={set('first')} placeholder="Jane" />{err('first')}</View>
-              <View style={{ flex: 1 }}><Field label="Last Name" value={form.last} onChangeText={set('last')} placeholder="Doe" /></View>
+              <View style={{ flex: 1 }}><Field label="First name" value={form.first} onChangeText={set('first')} placeholder="First" autoComplete="name-given" autoCapitalize="words" />{err('first')}</View>
+              <View style={{ flex: 1 }}><Field label="Last name" value={form.last} onChangeText={set('last')} placeholder="Last" autoComplete="name-family" autoCapitalize="words" /></View>
             </View>
-            <View><Field label="Email" value={form.email} onChangeText={set('email')} placeholder="you@example.com" keyboardType="email-address" />{err('email')}</View>
-            <View><Field label="Phone Number" value={form.phone} onChangeText={set('phone')} placeholder="Enter phone number" keyboardType="phone-pad" />{err('phone')}</View>
-            <View><Field label="Password" value={form.password} onChangeText={set('password')} secure showToggle placeholder="At least 8 characters" />{err('password')}</View>
+            <View><Field label="Email" value={form.email} onChangeText={set('email')} placeholder="Email address" keyboardType="email-address" autoComplete="email" />{err('email')}</View>
+            <View><Field label="Phone number" value={form.phone} onChangeText={set('phone')} placeholder="Phone number" keyboardType="phone-pad" autoComplete="tel" />{err('phone')}</View>
+            <View>
+              <Field label="Password" value={form.password} onChangeText={set('password')} secure showToggle placeholder="Create password" autoComplete="new-password" />
+              {err('password') ?? <Text style={[styles.hint, { color: theme.muted }]}>Use at least 8 characters.</Text>}
+            </View>
 
             <TouchableOpacity activeOpacity={PRESS_OPACITY}
-              onPress={() => { setAccepted((a) => !a); setErrors((x) => ({ ...x, legal: undefined })); }}
+              onPress={() => { setAccepted((a) => !a); setErrors((x) => ({ ...x, legal: undefined, social: undefined })); }}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: accepted }}
               accessibilityLabel="I have read and agree to the Reherza agreements"
               style={styles.consentRow}
             >
               <View style={[styles.checkbox, accepted ? { backgroundColor: theme.accent, borderColor: theme.accent } : { borderColor: theme.borderStrong }]}>
-                {accepted ? <Feather name="check" size={13} color={palette.white} /> : null}
+                {accepted ? <Icon name="check" size={14} color={palette.white} /> : null}
               </View>
-              <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: theme.muted }}>
+              <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted }}>
                 I have read and agree to the{' '}
                 {LEGAL_DOCUMENTS.map((d, i) => (
                   <Text key={d.id}>
@@ -224,29 +199,43 @@ export default function CreateAccountScreen({ navigation }: Props) {
             {err('legal')}
             {err('form')}
 
-            <GradientButton label={busy ? 'Creating account…' : 'Create Account'} disabled={busy} onPress={submit} />
-          </Card>
+            <GradientButton label={busy ? 'Creating account…' : 'Create account'} disabled={busy} onPress={submit} />
+
+            {showSocial ? (
+              <>
+                <View style={styles.divider}>
+                  <View style={[styles.rule, { backgroundColor: theme.divider }]} />
+                  <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>or</Text>
+                  <View style={[styles.rule, { backgroundColor: theme.divider }]} />
+                </View>
+                <SocialButtons
+                  appleBusy={apple.busy}
+                  googleBusy={google.busy}
+                  onApple={() => { if (requireAcceptance() && apple.available) apple.prompt(); }}
+                  onGoogle={() => { if (requireAcceptance() && google.available) google.prompt(); }}
+                />
+                {err('social')}
+              </>
+            ) : null}
+          </>
         )}
 
-        <View style={styles.switchRow}>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted }}>Already have an account? </Text>
-          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('SignIn')} accessibilityRole="link">
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: theme.accent }}>Sign in</Text>
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('SignIn'))} accessibilityRole="link" style={styles.switchRow}>
+          <Text style={{ fontFamily: fonts.medium, fontSize: 15, color: theme.accent }}>Already registered? Sign in</Text>
+        </TouchableOpacity>
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5, marginTop: 18 },
-  fieldError: { fontFamily: fonts.medium, fontSize: 12, marginTop: 4 },
-  social: { ...controlPill, minHeight: 46, borderWidth: 1 },
+  h1: { fontFamily: fonts.bold, fontSize: 28, letterSpacing: -0.5, marginTop: 16 },
+  fieldError: { fontFamily: fonts.medium, fontSize: 13, marginTop: 6 },
+  hint: { fontFamily: fonts.regular, fontSize: 13, marginTop: 6 },
   divider: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  rule: { flex: 1, height: 1 },
-  consentRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  checkbox: { width: 20, height: 20, borderRadius: radii.sm, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
-  inline: { flex: 1, borderWidth: 1, borderRadius: radii.field, paddingHorizontal: 12, minHeight: 44, fontFamily: fonts.regular, fontSize: 14 },
-  switchRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 20 },
+  rule: { flex: 1, height: StyleSheet.hairlineWidth },
+  consentRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, minHeight: 44 },
+  checkbox: { width: 22, height: 22, borderRadius: radii.sm, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  inline: { flex: 1, borderWidth: 1, borderRadius: radii.button, paddingHorizontal: 12, minHeight: 44, fontFamily: fonts.regular, fontSize: 17 },
+  switchRow: { alignSelf: 'center', minHeight: 44, justifyContent: 'center' },
 });

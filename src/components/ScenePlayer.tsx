@@ -1,22 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Share } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource } from 'expo-audio';
-import { Feather } from '@expo/vector-icons';
+import Icon from './Icon';
 import Card from './Card';
 import { diag } from '../lib/diag';
+import { nameCase } from '../lib/format';
 import { useTheme } from '../ThemeContext';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
 
 export interface PlayerClip { lineIndex: number; speaker: string; role: 'user' | 'ai'; text: string }
 
+// The scene as performed, as text, for the share sheet ("Download script").
+export function shareScript(title: string | undefined, clips: PlayerClip[]) {
+  const header = title ? `${title}\n${'='.repeat(title.length)}\n\n` : '';
+  const body = clips.map((c) => `${c.role === 'user' ? `${c.speaker} (You)` : c.speaker}: ${c.text}`).join('\n\n');
+  void Share.share({ title: title || 'Reherza scene', message: `${header}${body}\n` });
+}
+
 // Plays a run's clips in performance order: from the account's private
-// storage (Results) or from the phone (History → On this phone).
-export default function ScenePlayer<C extends PlayerClip>({ clips, sourceOf, title, note, onDelete }: {
+// storage (Results) or from the phone (History → On this phone). One play
+// control, then the transcript; tap any line to play from there. `full` lets
+// the transcript grow instead of scrolling inside the card.
+export default function ScenePlayer<C extends PlayerClip>({ clips, sourceOf, full }: {
   clips: C[];
   sourceOf: (clip: C) => AudioSource | Promise<AudioSource>;
-  title?: string;
-  note?: string;
-  onDelete: () => void;
+  full?: boolean;
 }) {
   const { theme } = useTheme();
   const [i, setI] = useState(0);
@@ -68,58 +76,43 @@ export default function ScenePlayer<C extends PlayerClip>({ clips, sourceOf, tit
     else { p.play(); setPlaying(true); }
   };
 
-  const clipTag = (c: PlayerClip) => (c.role === 'user' ? 'You' : `${c.speaker} · AI`);
+  const who = (c: PlayerClip) => (c.role === 'user' ? 'You' : `${nameCase(c.speaker)} · AI`);
+  const whoColor = (c: PlayerClip) => (c.role === 'user' ? theme.accent : theme.muted);
+  const rows = clips.map((c, n) => (
+    <TouchableOpacity activeOpacity={PRESS_OPACITY} key={`${c.lineIndex}-${n}`} onPress={() => void playAt(n)} accessibilityRole="button" accessibilityLabel={`${who(c)}: ${c.text}`} accessibilityState={{ selected: n === i }} style={[styles.clipRow, n === i && { backgroundColor: theme.accentSurface }]}>
+      <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: whoColor(c) }}>{who(c)}</Text>
+      <Text style={{ fontFamily: fonts.regular, fontSize: 17, lineHeight: 23, color: theme.text }}>{c.text}</Text>
+    </TouchableOpacity>
+  ));
 
   return (
-    <Card>
+    <View style={{ gap: 10 }}>
       <View style={styles.rowBetween}>
-        <Text style={[styles.eyebrow, { color: theme.muted }]}>Replay the scene</Text>
-        <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted }}>{i + 1} / {clips.length}</Text>
+        <Text style={[styles.section, { color: theme.text }]} accessibilityRole="header">Replay the scene</Text>
+        <Text style={{ fontFamily: fonts.regular, fontSize: 15, color: theme.muted, fontVariant: ['tabular-nums'] }}>{i + 1} / {clips.length}</Text>
       </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 12 }}>
-        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void toggle()} style={[styles.playBtn, { backgroundColor: theme.accent }]} accessibilityLabel={playing ? 'Pause' : 'Play'}>
-          <Feather name={playing ? 'pause' : 'play'} size={20} color="#fff" style={playing ? undefined : { marginLeft: 3 }} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: clips[i].role === 'user' ? theme.tpYou : theme.tpPartner }}>{clipTag(clips[i])}</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: theme.muted }} numberOfLines={2}>“{clips[i].text}”</Text>
+      <Card padding={8}>
+        <View style={[styles.now, { borderBottomColor: theme.divider }]}>
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void toggle()} style={styles.playBtn} accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'}>
+            <Icon name={playing ? 'pause' : 'play'} size={34} color={theme.accent} />
+          </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: whoColor(clips[i]) }}>{who(clips[i])}</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 15, color: theme.muted }} numberOfLines={1}>{clips[i].text}</Text>
+          </View>
         </View>
-      </View>
-      <View style={{ marginTop: 12, maxHeight: 200 }}>
-        <ScrollView nestedScrollEnabled>
-          {clips.map((c, n) => (
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} key={`${c.lineIndex}-${n}`} onPress={() => void playAt(n)} style={[styles.clipRow, n === i && { backgroundColor: theme.accentBg }]}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: c.role === 'user' ? theme.tpYou : theme.tpPartner, width: 78 }} numberOfLines={1}>{clipTag(c)}</Text>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.text, flex: 1 }} numberOfLines={1}>{c.text}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
-      {note ? <Text style={{ fontFamily: fonts.regular, fontSize: 11, lineHeight: 16, color: theme.muted, marginTop: 10 }}>{note}</Text> : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
-        <TouchableOpacity activeOpacity={PRESS_OPACITY}
-          accessibilityRole="button"
-          style={{ minHeight: 44, justifyContent: 'center' }}
-          onPress={() => {
-            // The web's buildScriptText: the scene as it was performed.
-            const header = title ? `${title}\n${'='.repeat(title.length)}\n\n` : '';
-            const body = clips.map((c) => `${c.role === 'user' ? `${c.speaker} (You)` : c.speaker}: ${c.text}`).join('\n\n');
-            void Share.share({ title: title || 'Reherza scene', message: `${header}${body}\n` });
-          }}
-        >
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.accent }}>📄 Download script</Text>
-        </TouchableOpacity>
-        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onDelete} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.destructive }}>Delete recording</Text>
-        </TouchableOpacity>
-      </View>
-    </Card>
+        {full ? <View style={{ paddingTop: 6 }}>{rows}</View> : (
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 320 }} contentContainerStyle={{ paddingTop: 6 }}>{rows}</ScrollView>
+        )}
+      </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  eyebrow: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase' },
-  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  playBtn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  clipRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 8, borderRadius: radii.control },
+  rowBetween: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  section: { fontFamily: fonts.semibold, fontSize: 20 },
+  now: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  playBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  clipRow: { gap: 2, paddingVertical: 8, paddingHorizontal: 10, borderRadius: radii.button },
 });

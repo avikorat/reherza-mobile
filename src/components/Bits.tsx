@@ -1,11 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, Platform, TextInput } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import Icon from './Icon';
+import type { IconName } from './icons';
 import { useTheme } from '../ThemeContext';
 import {
   fonts,
-  radii,
   brandGradient,
   brandGradientLocations,
   gradientStart,
@@ -13,42 +13,22 @@ import {
   diagonalStart,
   diagonalEnd,
   palette,
-  RED_DOT,
   PRESS_OPACITY,
 } from '../theme';
 
-// The Reherza wordmark — the web's `.app-logo`: a red "rec" dot with a glow,
-// then "Reherza" in Manrope bold at -0.01em. The dot is sized in proportion to
-// the wordmark so the lockup scales as one unit. The dot stays RED while the
-// rest of the UI is blue: it is a recording light, not a brand accent.
-export function Logo({ size = 17, color }: { size?: number; color?: string }) {
+// The approved horizontal logo (design spec v5), the same files the website
+// serves from /brand. `height` sets the lockup's size; the width follows.
+const LOGO_RATIO = 800 / 228;
+export function Logo({ height = 40 }: { height?: number }) {
   const { theme } = useTheme();
-  const dot = size * 0.5;
   return (
-    <View style={styles.logoRow}>
-      <View
-        style={{
-          width: dot,
-          height: dot,
-          borderRadius: dot,
-          backgroundColor: RED_DOT,
-          shadowColor: RED_DOT,
-          shadowOpacity: 0.7,
-          shadowRadius: dot * 0.84,
-          shadowOffset: { width: 0, height: 0 },
-        }}
-      />
-      <Text
-        style={{
-          fontFamily: fonts.bold,
-          fontSize: size + 4,
-          letterSpacing: -0.4,
-          color: color || theme.text,
-        }}
-      >
-        Reherza
-      </Text>
-    </View>
+    <Image
+      source={theme.key === 'stage' ? require('../../assets/brand/reherza-logo-on-dark.png') : require('../../assets/brand/reherza-logo-on-light.png')}
+      style={{ height, width: height * LOGO_RATIO }}
+      resizeMode="contain"
+      accessibilityRole="image"
+      accessibilityLabel="Reherza"
+    />
   );
 }
 
@@ -68,20 +48,70 @@ export function Avatar({ initials, size = 40 }: { initials: string; size?: numbe
   );
 }
 
-// Back control on stack screens. A plain card-surface square — the web's `ghost`
-// icon button, which carries no brand colour.
-export function BackButton({ onPress }: { onPress: () => void }) {
+// Back control on stack screens, drawn the way each platform's own bar draws
+// it: "‹ Back" in the accent on iOS, a bare arrow on Android.
+export function BackButton({ onPress, label = 'Back' }: { onPress: () => void; label?: string }) {
   const { theme } = useTheme();
+  const ios = Platform.OS === 'ios';
   return (
     <TouchableOpacity activeOpacity={PRESS_OPACITY}
       onPress={onPress}
       hitSlop={6}
       accessibilityRole="button"
-      accessibilityLabel="Go back"
-      style={[styles.back, { backgroundColor: theme.surface, borderColor: theme.border }]}
+      accessibilityLabel={ios ? label : 'Go back'}
+      style={styles.back}
     >
-      <Feather name="chevron-left" size={22} color={theme.text} />
+      <Icon name="back" size={ios ? 20 : 24} color={ios ? theme.accent : theme.text} />
+      {ios ? <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.accent }} maxFontSizeMultiplier={1.3}>{label}</Text> : null}
     </TouchableOpacity>
+  );
+}
+
+// The navigation bar on stack screens: back on the left, the title centred
+// (iOS) or beside the arrow (Android), and an optional action on the right.
+export function NavBar({ title, onBack, backLabel, right }: { title?: string; onBack: () => void; backLabel?: string; right?: React.ReactNode }) {
+  const { theme } = useTheme();
+  const ios = Platform.OS === 'ios';
+  return (
+    <View style={styles.nav}>
+      <View style={styles.navSide}><BackButton onPress={onBack} label={backLabel} /></View>
+      {title ? (
+        <Text numberOfLines={1} style={[styles.navTitle, { color: theme.text, textAlign: ios ? 'center' : 'left' }]} maxFontSizeMultiplier={1.3}>{title}</Text>
+      ) : <View style={{ flex: 1 }} />}
+      <View style={[styles.navSide, { alignItems: 'flex-end' }]}>{right}</View>
+    </View>
+  );
+}
+
+// The "…" control that opens a screen's or a row's menu (see lib/menu).
+export function MoreButton({ onPress, label = 'More actions' }: { onPress: () => void; label?: string }) {
+  const { theme } = useTheme();
+  return (
+    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={label} style={styles.icon44}>
+      <Icon name="more" size={20} color={theme.accent} />
+    </TouchableOpacity>
+  );
+}
+
+// The grey search field (design spec v5: History, Library).
+export function SearchField({ value, onChangeText, placeholder, autoFocus }: { value: string; onChangeText: (v: string) => void; placeholder: string; autoFocus?: boolean }) {
+  const { theme } = useTheme();
+  return (
+    <View style={[styles.search, { backgroundColor: theme.key === 'stage' ? theme.surfaceAlt : palette.slate200 }]}>
+      <Icon name="search" size={17} color={theme.muted} />
+      <TextInput
+        autoFocus={autoFocus}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={theme.muted}
+        returnKeyType="search"
+        clearButtonMode="while-editing"
+        autoCorrect={false}
+        accessibilityLabel={placeholder}
+        style={{ flex: 1, minHeight: 40, fontFamily: fonts.regular, fontSize: 17, color: theme.text }}
+      />
+    </View>
   );
 }
 
@@ -96,7 +126,7 @@ export function HeaderAction({
 }: {
   label: string;
   onPress: () => void;
-  icon?: keyof typeof Feather.glyphMap;
+  icon?: IconName;
   color?: string;
   disabled?: boolean;
 }) {
@@ -111,7 +141,7 @@ export function HeaderAction({
       accessibilityLabel={label}
       style={[styles.headerAction, disabled && { opacity: 0.4 }]}
     >
-      {icon ? <Feather name={icon} size={15} color={fg} /> : null}
+      {icon ? <Icon name={icon} size={15} color={fg} /> : null}
       <Text style={{ fontFamily: fonts.bold, fontSize: 13.5, color: fg }} maxFontSizeMultiplier={1.3}>{label}</Text>
     </TouchableOpacity>
   );
@@ -144,10 +174,11 @@ export function ProgressBar({
 }
 
 const styles = StyleSheet.create({
-  logoRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  back: {
-    width: 44, height: 44, borderRadius: radii.control, borderWidth: 1,
-    alignItems: 'center', justifyContent: 'center',
-  },
+  back: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, minWidth: 44, paddingHorizontal: 4 },
+  nav: { flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 8 },
+  navSide: { minWidth: 88, flexShrink: 0 },
+  navTitle: { flex: 1, fontFamily: fonts.semibold, fontSize: 17 },
+  icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 10, paddingHorizontal: 10 },
   headerAction: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 4, justifyContent: 'center' },
 });

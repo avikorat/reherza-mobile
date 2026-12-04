@@ -7,10 +7,12 @@ import {
   TouchableOpacity,
   type KeyboardTypeOptions,
   type StyleProp,
+  type TextInputProps,
   type ViewStyle,
 } from 'react-native';
+import Icon from './Icon';
 import { useTheme } from '../ThemeContext';
-import { fonts, radii, PRESS_OPACITY } from '../theme';
+import { fonts, radii, buttonSpacing, PRESS_OPACITY } from '../theme';
 
 interface FieldProps {
   label?: string;
@@ -21,11 +23,17 @@ interface FieldProps {
   showToggle?: boolean;
   focused?: boolean;
   keyboardType?: KeyboardTypeOptions;
+  /** What the OS may fill in: 'email', 'username', 'password', 'new-password',
+   *  'name-given', 'name-family', 'tel'… Defaults from `secure` / `keyboardType`. */
+  autoComplete?: TextInputProps['autoComplete'];
+  autoCapitalize?: TextInputProps['autoCapitalize'];
+  returnKeyType?: TextInputProps['returnKeyType'];
+  onSubmitEditing?: () => void;
   style?: StyleProp<ViewStyle>;
 }
 
-// The web's `Input`: `rounded-md border border-input bg-card shadow-sm`, with a
-// 1px brand-blue ring on focus (`focus-visible:ring-ring`).
+// A labelled 52 pt input (design spec v5): label above, white field, eye toggle
+// for passwords. AutoFill works through `autoComplete` on both platforms.
 export default function Field({
   label,
   value,
@@ -35,6 +43,10 @@ export default function Field({
   showToggle,
   focused: focusedProp,
   keyboardType,
+  autoComplete,
+  autoCapitalize = 'none',
+  returnKeyType,
+  onSubmitEditing,
   style,
 }: FieldProps) {
   const { theme } = useTheme();
@@ -44,7 +56,7 @@ export default function Field({
 
   return (
     <View style={style}>
-      {label ? <Text style={[styles.label, { color: theme.muted }]}>{label}</Text> : null}
+      {label ? <Text style={[styles.label, { color: theme.text }]} maxFontSizeMultiplier={1.4}>{label}</Text> : null}
       <View
         style={[
           styles.field,
@@ -65,9 +77,11 @@ export default function Field({
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           style={[styles.input, { color: theme.text }]}
-          autoCapitalize="none"
+          autoCapitalize={autoCapitalize}
           autoCorrect={false}
-          textContentType={secure ? 'password' : keyboardType === 'email-address' ? 'emailAddress' : undefined}
+          autoComplete={autoComplete ?? (secure ? 'password' : keyboardType === 'email-address' ? 'email' : undefined)}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
           accessibilityLabel={label || placeholder}
         />
         {showToggle ? (
@@ -75,8 +89,9 @@ export default function Field({
             onPress={() => setHide((h) => !h)}
             accessibilityRole="button"
             accessibilityLabel={hide ? 'Show password' : 'Hide password'}
+            style={styles.toggle}
           >
-            <Text style={[styles.toggle, { color: theme.muted }]}>{hide ? 'Show' : 'Hide'}</Text>
+            <Icon name={hide ? 'eye' : 'eyeOff'} size={20} color={theme.muted} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -85,20 +100,15 @@ export default function Field({
 }
 
 const styles = StyleSheet.create({
-  label: {
-    fontFamily: fonts.semibold,
-    fontSize: 11,
-    letterSpacing: 0.9,
-    marginBottom: 7,
-  },
+  label: { fontFamily: fonts.semibold, fontSize: 15, marginBottom: 6 },
   field: {
-    borderRadius: radii.field,
-    borderWidth: 1.5,
-    paddingHorizontal: 14,
-    paddingVertical: 4,
+    borderRadius: radii.button,
+    borderWidth: 1,
+    minHeight: buttonSpacing.height,
+    paddingLeft: 14,
     flexDirection: 'row',
     alignItems: 'center',
   },
-  input: { flex: 1, fontFamily: fonts.regular, fontSize: 15, paddingVertical: 12 },
-  toggle: { fontFamily: fonts.semibold, fontSize: 13 },
+  input: { flex: 1, fontFamily: fonts.regular, fontSize: 17, paddingVertical: 12, paddingRight: 14 },
+  toggle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
 });

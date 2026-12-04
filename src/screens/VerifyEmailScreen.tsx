@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Screen from '../components/Screen';
 import GradientButton from '../components/GradientButton';
 import { BackButton } from '../components/Bits';
+import Icon from '../components/Icon';
 import { useTheme } from '../ThemeContext';
 import { useAuth } from '../AuthContext';
 import { CognitoError } from '../lib/cognito';
@@ -108,7 +109,7 @@ export default function VerifyEmailScreen({ navigation, route }: Props) {
           end={diagonalEnd}
           style={styles.icon}
         >
-          <Text style={{ fontSize: 30 }}>✉</Text>
+          <Icon name="mail" size={30} color="#FFFFFF" />
         </LinearGradient>
 
         <Text style={[styles.h1, { color: theme.text }]}>Check your email</Text>

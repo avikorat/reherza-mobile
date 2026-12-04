@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
+import type { IconName } from '../components/icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
-import ScenePlayer from '../components/ScenePlayer';
+import ScenePlayer, { shareScript } from '../components/ScenePlayer';
 import Card from '../components/Card';
 import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
-import { BackButton } from '../components/Bits';
+import { MoreButton, NavBar } from '../components/Bits';
+import { showMenu } from '../lib/menu';
 import { useTheme } from '../ThemeContext';
 import { Projects, Sessions, Storage, Usage, getToken } from '../api';
 import { formatScriptTitle } from '../lib/format';
@@ -54,6 +56,7 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [coaching, setCoaching] = useState<SessionCoaching | null | 'pending'>(null);
   const [showAll, setShowAll] = useState(false);
+  const [fullTranscript, setFullTranscript] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -136,58 +139,63 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
     { label: 'Duration', value: `${mins}:${String(secs).padStart(2, '0')}` },
   ];
 
+  const clips = fb.recording?.clips ?? [];
+  const deleteRecording = () =>
+    Alert.alert('Delete this recording?', 'The audio of this run is deleted from your account. Your score and notes stay, and the copy on this phone stays too.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () =>
+          Sessions.deleteRecording(projectId, sessionId)
+            .then(setSession)
+            .catch((e) => Alert.alert('Could not delete recording', e instanceof Error ? e.message : 'Unknown error')),
+      },
+    ]);
+  const menu = () =>
+    showMenu([
+      { label: 'Download script', onPress: () => shareScript(projectTitle, clips) },
+      { label: 'Delete recording', destructive: true, onPress: deleteRecording },
+    ]);
+  const status = (icon: IconName, title: string, sub: string, tone: string) => (
+    <Card style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+      <Icon name={icon} size={20} color={tone} style={{ marginTop: 2 }} />
+      <View style={{ flex: 1 }}>
+        <Text style={[styles.h2, { color: theme.text }]}>{title}</Text>
+        <Text style={[styles.body, { color: theme.muted, marginTop: 2 }]}>{sub}</Text>
+      </View>
+    </Card>
+  );
+
+  // Design spec v5, screens 08 and 09: status, the summary figures, the
+  // replay, then everything the coach found, and the next steps last.
   return (
     <Screen padded={false}>
-      <View style={styles.header}>
-        <BackButton onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} />
-        <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>Results</Text>
-        <View style={{ width: 38 }} />
-      </View>
+      <NavBar title="Results" onBack={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} right={clips.length ? <MoreButton onPress={menu} /> : null} />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24, gap: 16 }}>
-        <View>
-          <Text style={[styles.eyebrow, { color: theme.accent2 }]}>Session complete</Text>
-          <Text style={{ fontFamily: fonts.heavy, fontSize: 32, letterSpacing: -0.8, color: theme.text, marginTop: 4 }}>How'd it go?</Text>
-        </View>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32, gap: 16 }}>
+        <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">Rehearsal complete</Text>
 
-        {noScore && noScore !== 'noSpeech' && noScore !== 'unreviewed' ? (
-          <Card>
-            <Text style={{ fontSize: 28 }}>{noScore === 'declined' ? '⏭️' : '🔒'}</Text>
-            <Text style={[styles.h2, { color: theme.text, marginTop: 8 }]}>
-              {noScore === 'declined' ? 'Rehearsal saved — analysis skipped' : noScore === 'limit' ? 'Analysis limit reached' : 'Monthly limit reached'}
-            </Text>
-            <Text style={[styles.body, { color: theme.muted }]}>
-              {noScore === 'declined'
-                ? 'You chose not to use an analysis credit for this run. Your lines were saved without scoring.'
-                : 'Delivery scoring is paused until your allowance renews. You can still rehearse your scenes.'}
-            </Text>
-            {noScore !== 'declined' ? (
-              <GradientButton small label="View usage" style={{ marginTop: 14 }} onPress={() => navigation.navigate('Billing')} />
-            ) : null}
-          </Card>
+        {noScore === 'declined' ? (
+          status('check', 'Rehearsal saved', 'Analysis skipped · No score', theme.accent)
+        ) : noScore === 'budget' || noScore === 'limit' ? (
+          <View style={{ gap: 8 }}>
+            {status('lock', 'Rehearsal saved', `${noScore === 'limit' ? 'Analysis limit reached' : 'Monthly limit reached'} · No score. Delivery scoring is paused until your allowance renews.`, theme.warning)}
+            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('Billing')} accessibilityRole="link" style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' }}>
+              <Text style={[styles.link, { color: theme.accent }]}>View usage</Text>
+            </TouchableOpacity>
+          </View>
         ) : noScore === 'unreviewed' ? (
-          <Card>
-            <Text style={{ fontSize: 28 }}>⚠️</Text>
-            <Text style={[styles.h2, { color: theme.text, marginTop: 8 }]}>Your coach couldn't review this run</Text>
-            <Text style={[styles.body, { color: theme.muted }]}>
-              Your lines were saved, but the delivery analysis didn't finish, so there's no score for this run. Rehearse again to get a full review.
-            </Text>
-            <GradientButton small label="Rehearse again" style={{ marginTop: 14 }} onPress={() => navigation.replace('RehearsalRoom', { id: projectId })} />
-          </Card>
+          status('warning', "Your coach couldn't review this run", "Your lines were saved, but the delivery analysis didn't finish, so there's no score for this run. Rehearse again to get a full review.", theme.warning)
         ) : noScore === 'noSpeech' ? (
-          <Card>
-            <Text style={{ fontSize: 28 }}>🎙️</Text>
-            <Text style={[styles.h2, { color: theme.text, marginTop: 8 }]}>We couldn't score this run</Text>
-            <Text style={[styles.body, { color: theme.muted }]}>{fb.notes || 'We didn’t catch any of your lines clearly enough to score. Try again a touch closer to the mic.'}</Text>
-            <GradientButton small label="Rehearse again" style={{ marginTop: 14 }} onPress={() => navigation.replace('RehearsalRoom', { id: projectId })} />
-          </Card>
+          status('mic', "We couldn't score this run", fb.notes || 'We didn’t catch any of your lines clearly enough to score. Try again a touch closer to the mic.', theme.muted)
         ) : (
           <Card style={{ alignItems: 'center' }}>
-            <Text style={[styles.eyebrow, { color: theme.muted }]}>Overall Score</Text>
+            <Text style={[styles.eyebrow, { color: theme.muted }]}>Overall score</Text>
             <ScoreRing theme={theme} score={score!} />
-            <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: scoreText(theme, score!), marginTop: 6 }}>{scoreLabel(score!)}</Text>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: scoreText(theme, score!), marginTop: 6 }}>{scoreLabel(score!)}</Text>
             {delta != null ? (
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, marginTop: 4, color: delta > 0 ? theme.success : delta < 0 ? theme.destructive : theme.muted }}>
+              <Text style={{ fontFamily: fonts.medium, fontSize: 13, marginTop: 4, color: delta > 0 ? theme.success : delta < 0 ? theme.destructive : theme.muted }}>
                 {delta > 0 ? `▲ ${delta} vs last session` : delta < 0 ? `▼ ${Math.abs(delta)} vs last session` : 'Same as last session'}
               </Text>
             ) : null}
@@ -200,26 +208,38 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
           </Card>
         )}
 
-        {fb.recording?.clips?.length ? (
-          <ScenePlayer
-            clips={fb.recording.clips}
-            sourceOf={downloadClip}
-            note="Saved recordings stay in your History until you delete them, and every run is also kept on this phone (History → On this phone)."
-            title={projectTitle}
-            onDelete={() =>
-              Alert.alert('Delete recording?', 'The audio of this run is deleted. Your score and notes stay.', [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Delete',
-                  style: 'destructive',
-                  onPress: () =>
-                    Sessions.deleteRecording(projectId, sessionId)
-                      .then(setSession)
-                      .catch((e) => Alert.alert('Could not delete recording', e instanceof Error ? e.message : 'Unknown error')),
-                },
-              ])
-            }
-          />
+        <View style={{ gap: 10 }}>
+          <Text style={[styles.section, { color: theme.text }]} accessibilityRole="header">Summary</Text>
+          <Card padding={0}>
+            {[stats.slice(0, 2), stats.slice(2)].map((pair, r) => (
+              <View key={r} style={[{ flexDirection: 'row' }, r > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
+                {pair.map((m, c) => (
+                  <View key={m.label} accessible accessibilityLabel={`${m.label}: ${m.value}`} style={[styles.stat, c > 0 && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.divider }]}>
+                    <Text style={[styles.statValue, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>{m.value}</Text>
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }} numberOfLines={1}>{m.label}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </Card>
+        </View>
+
+        {clips.length ? (
+          <View style={{ gap: 4 }}>
+            <ScenePlayer clips={clips} sourceOf={downloadClip} full={fullTranscript} />
+            <View style={styles.rowBetween}>
+              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setFullTranscript((v) => !v)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
+                <Text style={[styles.link, { color: theme.accent }]}>{fullTranscript ? 'Show less' : 'View full transcript'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity activeOpacity={PRESS_OPACITY}
+                onPress={() => Alert.alert('Storage info', 'Saved recordings stay in your History until you delete them. Every run is also kept on this phone (History › On this device), so you can play it back offline.')}
+                accessibilityRole="button"
+                style={{ minHeight: 44, justifyContent: 'center' }}
+              >
+                <Text style={[styles.link, { color: theme.accent }]}>Storage info</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         ) : null}
 
         {matrix && matrix.analyzedCount > 0 ? (
@@ -263,7 +283,7 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
             {fb.coaching.improvements?.length ? (
               <View style={{ marginTop: 12 }}>
                 <Text style={[styles.eyebrow, { color: theme.muted }]}>Where to focus, and how</Text>
-                {fb.coaching.improvements.map((s, i) => <Bullet key={i} theme={theme} icon="arrow-right" color={theme.warning} text={s} />)}
+                {fb.coaching.improvements.map((s, i) => <Bullet key={i} theme={theme} icon="arrowRight" color={theme.warning} text={s} />)}
               </View>
             ) : null}
             {fb.coaching.practicePlan ? (
@@ -324,15 +344,6 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
           </Card>
         ) : null}
 
-        <View style={styles.grid}>
-          {stats.map((m) => (
-            <Card key={m.label} style={{ width: '48%' }} padding={13}>
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 11, color: theme.muted, marginBottom: 4 }}>{m.label}</Text>
-              <Text style={{ fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5, color: theme.accent }}>{m.value}</Text>
-            </Card>
-          ))}
-        </View>
-
         {!noScore && !(matrix && matrix.analyzedCount > 0) && !coaching && fb.notes ? (
           <Card>
             <Text style={[styles.eyebrow, { color: theme.muted }]}>Feedback</Text>
@@ -344,7 +355,7 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
           <View style={{ gap: 10 }}>
             <Text style={[styles.h2, { color: theme.text }]}>Lines to revisit</Text>
             {weak.map((l) => <LineCard key={l.lineIndex} theme={theme} line={l} />)}
-            <OutlineButton secondary icon="rotate-ccw" label="Redo weak lines" onPress={() => navigation.replace('RehearsalRoom', { id: projectId, focus: fb.weakLineIndices })} />
+            <OutlineButton icon="redo" label="Redo weak lines" onPress={() => navigation.replace('RehearsalRoom', { id: projectId, focus: fb.weakLineIndices })} />
           </View>
         ) : null}
 
@@ -352,18 +363,18 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
           <View style={{ gap: 10 }}>
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setShowAll((v) => !v)} style={styles.rowBetween}>
               <Text style={[styles.h2, { color: theme.text }]}>All lines ({lines.length})</Text>
-              <Feather name={showAll ? 'chevron-up' : 'chevron-down'} size={18} color={theme.muted} />
+              <Icon name={showAll ? 'up' : 'down'} size={16} color={theme.muted} />
             </TouchableOpacity>
             {showAll ? lines.map((l) => <LineCard key={l.lineIndex} theme={theme} line={l} />) : null}
           </View>
         ) : null}
 
-        <View style={{ gap: 10, marginTop: 6 }}>
+        <View style={{ gap: 12, marginTop: 6 }}>
           <GradientButton label="Rehearse again" onPress={() => navigation.replace('RehearsalRoom', { id: projectId })} />
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <OutlineButton flex icon="file-text" label="View script" onPress={() => navigation.replace('ScriptDetail', { id: projectId })} />
-            <OutlineButton flex icon="home" label="Dashboard" onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} />
-          </View>
+          <OutlineButton icon="doc" label="View script" onPress={() => navigation.replace('ScriptDetail', { id: projectId })} />
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} accessibilityRole="button" style={{ alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
+            <Text style={{ fontFamily: fonts.medium, fontSize: 17, color: theme.accent }}>Dashboard</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </Screen>
@@ -399,10 +410,10 @@ function SceneScore({ theme, label, value, note }: { theme: T; label: string; va
   );
 }
 
-function Bullet({ theme, icon, color, text }: { theme: T; icon: keyof typeof Feather.glyphMap; color: string; text: string }) {
+function Bullet({ theme, icon, color, text }: { theme: T; icon: IconName; color: string; text: string }) {
   return (
     <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-      <Feather name={icon} size={14} color={color} style={{ marginTop: 3 }} />
+      <Icon name={icon} size={14} color={color} style={{ marginTop: 4 }} />
       <Text style={[styles.body, { color: theme.text, flex: 1, marginTop: 0 }]}>{text}</Text>
     </View>
   );
@@ -476,14 +487,17 @@ function LineCard({ theme, line }: { theme: T; line: LineResult }) {
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingVertical: 8 },
-  eyebrow: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1.4, textTransform: 'uppercase' },
-  h2: { fontFamily: fonts.bold, fontSize: 16, letterSpacing: -0.2 },
-  body: { fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, marginTop: 6 },
+  h1: { fontFamily: fonts.bold, fontSize: 28, letterSpacing: -0.5 },
+  section: { fontFamily: fonts.semibold, fontSize: 20 },
+  eyebrow: { fontFamily: fonts.semibold, fontSize: 13 },
+  h2: { fontFamily: fonts.semibold, fontSize: 17 },
+  body: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, marginTop: 6 },
+  link: { fontFamily: fonts.medium, fontSize: 15 },
   twoCol: { flexDirection: 'row', gap: 14, alignSelf: 'stretch' },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  stat: { flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: 8, paddingHorizontal: 14, paddingVertical: 14 },
+  statValue: { fontFamily: fonts.semibold, fontSize: 24, fontVariant: ['tabular-nums'] },
   bar: { height: 8, borderRadius: 4, overflow: 'hidden', marginTop: 5 },
   box: { borderRadius: radii.tile, padding: 12, marginTop: 12 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 },
   chip: { flexDirection: 'row', borderRadius: radii.pill, paddingHorizontal: 9, paddingVertical: 4 },
 });

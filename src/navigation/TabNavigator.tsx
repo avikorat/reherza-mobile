@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
 import { Platform, View } from 'react-native';
+import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
+import type { IconName } from '../components/icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../ThemeContext';
 import { fonts } from '../theme';
@@ -16,24 +18,28 @@ import ProfileScreen from '../screens/ProfileScreen';
 
 const Tab = createBottomTabNavigator<TabParamList>();
 
-const ICONS: Record<keyof TabParamList, keyof typeof Feather.glyphMap> = {
+const ICONS: Record<keyof TabParamList, IconName> = {
   Home: 'home',
-  Library: 'book-open',
-  History: 'clock',
+  Library: 'library',
+  History: 'history',
   Settings: 'settings',
 };
 
-// The bar's own content — icon, label, breathing room — above whatever the
-// device reserves for its home indicator.
-const TAB_BAR_CONTENT_HEIGHT = 60;
+// Design spec v5: a floating rounded bar inset from the screen edges, the
+// active tab on a Highlight Blue pill.
+const PILL_HEIGHT = 64;
+const PILL_INSET = 16;
+// iOS 26 and later: the bar is Liquid Glass, Apple's own material, as the
+// system tab bar is. Android and older iOS keep the solid pill.
+const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
+const pill = { position: 'absolute', left: PILL_INSET, right: PILL_INSET, top: 0, height: PILL_HEIGHT } as const;
 
 export default function TabNavigator() {
   const { theme } = useTheme();
-  // The bar floats over the screen (position: absolute), so it has to pad
-  // itself past the home indicator. Reading the real inset rather than
-  // assuming one keeps the labels off the indicator on a notched iPhone and
-  // avoids 24pt of dead space on a device that has none.
+  // The pill sits just above the home indicator, or 12 pt off the bottom
+  // edge on a phone without one.
   const insets = useSafeAreaInsets();
+  const bottomGap = Math.max(insets.bottom - 8, 12);
   // Signed in: get on-device speech recognition onto the phone now, so it's
   // ready before the first scene. Our own models (Vosk and the VAD, ~41 MB)
   // run the Rehearsal Room. Self-Tape always uses the phone's recognizer (the
@@ -50,33 +56,36 @@ export default function TabNavigator() {
         headerShown: false,
         tabBarActiveTintColor: theme.accent,
         tabBarInactiveTintColor: theme.muted,
+        // The bar spans the bottom edge but draws nothing itself; the pill is
+        // its background. Its height includes the gap under the pill, so
+        // useBottomTabBarHeight still tells a screen how much to pad.
         tabBarStyle: {
           position: 'absolute',
-          backgroundColor: theme.tabBar,
-          borderTopColor: theme.border,
-          height: TAB_BAR_CONTENT_HEIGHT + insets.bottom,
-          paddingTop: 10,
-          paddingBottom: insets.bottom,
+          backgroundColor: 'transparent',
+          borderTopWidth: 0,
+          elevation: 0,
+          height: PILL_HEIGHT + bottomGap,
+          paddingTop: 6,
+          paddingBottom: bottomGap + 6,
+          paddingHorizontal: PILL_INSET + 6,
         },
-        // The active tab is the one place the rail carries brand colour — the
-        // palette guide lists "the active/selected tab" among the few surfaces
-        // the brand may claim.
-        tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 10, letterSpacing: 0.1 },
-        // Android gets Material 3's active-indicator pill behind the icon; iOS
-        // keeps the plain tinted glyph the tab bar convention expects.
-        tabBarIcon: ({ color, focused }) =>
-          Platform.OS === 'android' ? (
-            <View
-              style={{
-                width: 56, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center',
-                backgroundColor: focused ? theme.accentBg : 'transparent',
-              }}
-            >
-              <Feather name={ICONS[route.name]} size={22} color={color} />
-            </View>
+        tabBarBackground: () =>
+          GLASS ? (
+            <GlassView glassEffectStyle="regular" colorScheme={theme.key === 'stage' ? 'dark' : 'light'} style={[pill, { borderRadius: PILL_HEIGHT / 2 }]} />
           ) : (
-            <Feather name={ICONS[route.name]} size={24} color={color} />
+            <View
+              style={[pill, {
+                borderRadius: 22, backgroundColor: theme.tabBar,
+                shadowColor: '#0A1020', shadowOpacity: theme.key === 'stage' ? 0 : 0.1, shadowRadius: 16, shadowOffset: { width: 0, height: 4 }, elevation: 8,
+              }]}
+            />
           ),
+        // On glass the selected tab's capsule is a see-through tint, as on the
+        // system bar; on the solid pill it's Highlight Blue.
+        tabBarActiveBackgroundColor: GLASS ? theme.accentBg : theme.accentSurface,
+        tabBarItemStyle: { borderRadius: GLASS ? (PILL_HEIGHT - 12) / 2 : 16, marginHorizontal: 2 },
+        tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 11 },
+        tabBarIcon: ({ color }) => <Icon name={ICONS[route.name]} size={22} color={color} />,
       })}
     >
       {/* The web's top-level destinations: Dashboard, the Reherza Library,

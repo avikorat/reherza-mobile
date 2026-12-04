@@ -47,6 +47,9 @@ export function formatCredits(milli: number | undefined): string {
   return (credits < 0 ? -floored : floored).toFixed(2).replace(/\.?0+$/, '') || '0';
 }
 
+/** "DANIEL" → "Daniel": character names as the design shows them. Display only. */
+export const nameCase = (s: string): string => s.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_, a: string, c: string) => a + c.toUpperCase());
+
 export function creditsLabel(milli: number | undefined): string {
   const t = formatCredits(milli);
   return `${t} ${t === '1' ? 'credit' : 'credits'}`;

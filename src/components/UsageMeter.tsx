@@ -3,6 +3,7 @@ import { View, Text } from 'react-native';
 import { useTheme } from '../ThemeContext';
 import { creditsLabel, formatCredits } from '../lib/format';
 import { fonts, radii } from '../theme';
+import { ProgressBar } from './Bits';
 import type { UsageInfo } from '../types';
 
 // The web's UsageMeter: a quiet line while credits are healthy, a tinted card
@@ -21,10 +22,16 @@ export default function UsageMeter({ usage }: { usage: UsageInfo | null }) {
 
   if (!warning && !exhausted && !onPurchased) {
     return (
-      <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>
-        {creditsLabel(remaining)} left of {formatCredits(plan)} this month
-        {purchased > 0 ? ` · plus ${creditsLabel(purchased)} purchased` : ''}
-      </Text>
+      <View style={{ gap: 8 }} accessible accessibilityLabel={`Credits: ${formatCredits(remaining)} of ${formatCredits(plan)} left this month`}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.text }}>Credits</Text>
+          <Text style={{ fontFamily: fonts.regular, fontSize: 15, color: theme.muted, fontVariant: ['tabular-nums'] }}>
+            {formatCredits(remaining)} / {formatCredits(plan)} left
+          </Text>
+        </View>
+        <ProgressBar progress={share} height={6} />
+        {purchased > 0 ? <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>Plus {creditsLabel(purchased)} purchased</Text> : null}
+      </View>
     );
   }
 

@@ -1,19 +1,18 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
 import Field from '../components/Field';
 import GradientButton from '../components/GradientButton';
-import GoogleMark from '../components/GoogleMark';
+import SocialButtons from '../components/SocialButtons';
 import { Logo } from '../components/Bits';
-import Card from '../components/Card';
 import { useToast } from '../components/Toast';
 import { useTheme } from '../ThemeContext';
 import { useAuth } from '../AuthContext';
 import { useSocialAuth } from '../lib/socialAuth';
 import { ApiError } from '../api';
 import { CognitoError } from '../lib/cognito';
-import { fonts, radii, PRESS_OPACITY, controlPill } from '../theme';
+import { fonts, PRESS_OPACITY } from '../theme';
 import type { RootStackParamList } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SignIn'>;
@@ -48,7 +47,8 @@ export default function SignInScreen({ navigation }: Props) {
 
   const google = useSocialAuth('Google', onSocialToken, onSocialError);
   const apple = useSocialAuth('SignInWithApple', onSocialToken, onSocialError);
-  const showSocial = __DEV__ || (google.available && (Platform.OS !== 'ios' || apple.available));
+  // Google and Apple are offered together on both platforms (App Store 4.8).
+  const showSocial = __DEV__ || (google.available && apple.available);
 
   const submit = async () => {
     if (!email.trim() || !password) {
@@ -76,88 +76,63 @@ export default function SignInScreen({ navigation }: Props) {
     }
   };
 
-  // The web's /login layout: brand, heading, then one card — Google first,
-  // "or", email + password — and the sign-up link under it.
+  // Design spec v5, screen 01: logo, heading, email and password, then the
+  // Apple and Google buttons under "or", all at the same 52 pt size.
   return (
     <Screen keyboardAvoiding>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingVertical: 32 }}
+        contentContainerStyle={{ paddingTop: 40, paddingBottom: 32, gap: 16 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        <View style={{ alignItems: 'center', marginBottom: 32 }}>
-          <Logo size={22} />
-          <Text style={[styles.h1, { color: theme.text }]}>Welcome back</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted, marginTop: 4 }}>Sign in to continue your rehearsal</Text>
+        <View style={{ alignItems: 'center', marginBottom: 8 }}>
+          <Logo height={40} />
+          <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">Welcome back</Text>
         </View>
 
-        <Card padding={22} style={{ gap: 14 }}>
-          {showSocial ? (
-            <>
-              <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                accessibilityRole="button"
-                onPress={() => (google.available ? google.prompt() : setError(UNCONFIGURED_MESSAGE))}
-                style={[styles.social, { borderColor: theme.border, backgroundColor: theme.surface }]}
-              >
-                {google.busy ? <ActivityIndicator size="small" color={theme.accent} /> : (
-                  <>
-                    <GoogleMark size={17} />
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: theme.text }}>Continue with Google</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-              {Platform.OS === 'ios' ? (
-                <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                  accessibilityRole="button"
-                  onPress={() => (apple.available ? apple.prompt() : setError(UNCONFIGURED_MESSAGE))}
-                  style={[styles.social, { backgroundColor: theme.key === 'stage' ? '#fff' : '#000', borderColor: 'transparent' }]}
-                >
-                  {apple.busy ? <ActivityIndicator size="small" color={theme.key === 'stage' ? '#000' : '#fff'} /> : (
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 14.5, color: theme.key === 'stage' ? '#000' : '#fff' }}> Sign in with Apple</Text>
-                  )}
-                </TouchableOpacity>
-              ) : null}
-              <View style={styles.divider}>
-                <View style={[styles.rule, { backgroundColor: theme.border }]} />
-                <Text style={[styles.or, { color: theme.muted }]}>or</Text>
-                <View style={[styles.rule, { backgroundColor: theme.border }]} />
-              </View>
-            </>
-          ) : null}
-
-          <Field label="Email" value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" />
-          <View>
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: -22, zIndex: 1 }}>
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ResetPassword', { email })} accessibilityRole="link" hitSlop={8}>
-                <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: theme.muted }}>Forgot password?</Text>
-              </TouchableOpacity>
-            </View>
-            <Field label="Password" value={password} onChangeText={setPassword} secure showToggle placeholder="••••••••" />
-          </View>
-
-          {error ? <Text style={[styles.error, { color: theme.destructive }]}>{error}</Text> : null}
-
-          <GradientButton label={busy ? 'Signing in…' : 'Sign In'} disabled={busy} onPress={submit} />
-        </Card>
-
-        <View style={styles.switchRow}>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted }}>No account? </Text>
-          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('CreateAccount')} accessibilityRole="link">
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: theme.accent }}>Sign up</Text>
+        <Field label="Email" value={email} onChangeText={setEmail} placeholder="Email address" keyboardType="email-address" autoComplete="email" returnKeyType="next" />
+        <View>
+          <Field label="Password" value={password} onChangeText={setPassword} secure showToggle placeholder="Enter password" autoComplete="password" returnKeyType="go" onSubmitEditing={submit} />
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ResetPassword', { email })} accessibilityRole="link" hitSlop={8} style={styles.forgot}>
+            <Text style={{ fontFamily: fonts.medium, fontSize: 15, color: theme.accent }}>Forgot password?</Text>
           </TouchableOpacity>
         </View>
+
+        {error ? <Text style={[styles.error, { color: theme.destructive }]} accessibilityLiveRegion="polite">{error}</Text> : null}
+
+        <GradientButton label={busy ? 'Signing in…' : 'Sign In'} disabled={busy} onPress={submit} />
+
+        {showSocial ? (
+          <>
+            <View style={styles.divider}>
+              <View style={[styles.rule, { backgroundColor: theme.divider }]} />
+              <Text style={[styles.or, { color: theme.muted }]}>or</Text>
+              <View style={[styles.rule, { backgroundColor: theme.divider }]} />
+            </View>
+            <SocialButtons
+              appleBusy={apple.busy}
+              googleBusy={google.busy}
+              onApple={() => (apple.available ? apple.prompt() : setError(UNCONFIGURED_MESSAGE))}
+              onGoogle={() => (google.available ? google.prompt() : setError(UNCONFIGURED_MESSAGE))}
+            />
+          </>
+        ) : null}
+
+        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('CreateAccount')} accessibilityRole="link" style={styles.switchRow}>
+          <Text style={{ fontFamily: fonts.medium, fontSize: 15, color: theme.accent }}>New to Reherza? Sign up</Text>
+        </TouchableOpacity>
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5, marginTop: 18 },
-  error: { fontFamily: fonts.semibold, fontSize: 13, textAlign: 'center' },
+  h1: { fontFamily: fonts.bold, fontSize: 28, letterSpacing: -0.5, marginTop: 16 },
+  forgot: { alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center' },
+  error: { fontFamily: fonts.semibold, fontSize: 14, textAlign: 'center' },
   divider: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  rule: { flex: 1, height: 1 },
-  or: { fontFamily: fonts.regular, fontSize: 12 },
-  social: { ...controlPill, minHeight: 46, borderWidth: 1 },
-  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 20 },
+  rule: { flex: 1, height: StyleSheet.hairlineWidth },
+  or: { fontFamily: fonts.regular, fontSize: 13 },
+  switchRow: { alignSelf: 'center', minHeight: 44, justifyContent: 'center' },
 });

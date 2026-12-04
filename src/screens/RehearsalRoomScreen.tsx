@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Animated, Easing, AppState } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
+import type { IconName } from '../components/icons';
 import * as Crypto from 'expo-crypto';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -625,6 +626,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           sessionId: sessionIdRef.current ?? undefined,
           lineIndex: idx,
           expected: linesRef.current[idx].text,
+        }).then((t) => {
+          diag('transcribe.done', { run: runIdRef.current, line: idx, type: audio!.mimeType, bytes: file!.bytes, words: t?.transcript?.trim() ? t.transcript.trim().split(/\s+/).length : 0, confidence: t?.confidence, attested: !!t?.attestation });
+          return t;
         }).catch((err) => {
           diag('transcribe.failed', { run: runIdRef.current, line: idx, status: err instanceof ApiError ? err.status : -1, message: err instanceof Error ? err.message : String(err) });
           showToast({ title: 'Transcription failed', description: "We couldn't transcribe that line, redo it to try again.", variant: 'destructive' });
@@ -841,7 +845,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           };
           try {
             a.delivery = await Speech.analyzeDelivery(body);
+            diag('analysis.done', { run: runIdRef.current, line: a.lineIndex, overall: a.delivery?.overall, scored: !!a.delivery?.scores, attested: !!a.delivery?.attestation });
           } catch (e) {
+            diag('analysis.failed', { run: runIdRef.current, line: a.lineIndex, status: e instanceof ApiError ? e.status : -1, message: e instanceof Error ? e.message.slice(0, 160) : String(e) });
             if (e instanceof ApiError && e.status === 402) limitHit = true;
             else failed.push(a);
           }
@@ -919,11 +925,13 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     const sid = sessionIdRef.current;
     try {
       if (!sid) throw new Error('No session');
-      await Sessions.update(projectId, sid, { completedLines: feedback.linesCompleted, redoCount: redoRef.current, duration: feedback.durationSeconds, feedback });
+      diag('rehearsal.feedback', { run: runIdRef.current, mine: analyses.length, withAudio: analyses.filter((a) => captures.current.get(a.lineIndex)?.audio).length, transcribed: feedback.analyzedLines ?? 0, candidates: candidates.length, delivered: analyses.filter((a) => a.delivery).length, skipped: skipped ?? '' });
+      const saved = await Sessions.update(projectId, sid, { completedLines: feedback.linesCompleted, redoCount: redoRef.current, duration: feedback.durationSeconds, feedback });
+      diag('session.saved', { run: runIdRef.current, analyzedLines: saved?.feedback?.analyzedLines, score: saved?.feedback?.confidenceScore, notes: saved?.feedback?.confidenceScore == null && saved?.feedback?.notes ? saved.feedback.notes.slice(0, 120) : undefined });
       if (kept) await updateRecording(kept, { sessionId: sid }).catch(() => {});
       navigation.replace('SessionResults', { projectId, sessionId: sid });
     } catch (e) {
-      Alert.alert('Could not save the session', `${e instanceof Error ? e.message : 'Unknown error'}${kept ? '\n\nThe recording is kept on this phone, under History → On this phone.' : ''}`, [
+      Alert.alert('Could not save the session', `${e instanceof Error ? e.message : 'Unknown error'}${kept ? '\n\nThe recording is kept on this phone, under History › On this device.' : ''}`, [
         { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Main' }] }) },
       ]);
     }
@@ -1109,14 +1117,14 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
             </>
           ) : phase === 'paused' ? (
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={handleResume} style={[styles.resumeBtn, { backgroundColor: theme.text }]}>
-              <Feather name="play" size={16} color={theme.bg} />
+              <Icon name="playFill" size={16} color={theme.bg} />
               <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.bg }}>Resume Scene</Text>
             </TouchableOpacity>
           ) : phase === 'error' ? (
             <>
               <Text style={[styles.hint, { color: theme.destructive }]}>{errorMsg}</Text>
               <View style={{ flexDirection: 'row', gap: 10 }}>
-                <GradientButton small label="↺ Try again" style={{ flex: 1 }} onPress={() => void processStep(stepRef.current)} />
+                <GradientButton small icon="refresh" label="Try again" style={{ flex: 1 }} onPress={() => void processStep(stepRef.current)} />
                 <TouchableOpacity activeOpacity={PRESS_OPACITY}
                   onPress={() => { played.current.add(seq[step]); void processStep(step + 1); }}
                   style={[styles.skipBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
@@ -1132,10 +1140,10 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       {/* Footer controls */}
       {!idle ? (
         <View style={[styles.footer, { borderTopColor: theme.border }]}>
-          <Ctl theme={theme} icon="pause" label="Pause" show={running} onPress={() => void handlePause()} />
-          <Ctl theme={theme} icon="rotate-ccw" label="Redo line" show={running || phase === 'paused'} onPress={() => void handleRedo()} />
-          <Ctl theme={theme} icon="arrow-left" label="Back" show disabled={step === 0} onPress={() => void handleBack()} />
-          <Ctl theme={theme} icon="refresh-cw" label="Restart" show onPress={() => void handleRestart()} />
+          <Ctl theme={theme} icon="pauseFill" label="Pause" show={running} onPress={() => void handlePause()} />
+          <Ctl theme={theme} icon="redo" label="Redo line" show={running || phase === 'paused'} onPress={() => void handleRedo()} />
+          <Ctl theme={theme} icon="arrowLeft" label="Back" show disabled={step === 0} onPress={() => void handleBack()} />
+          <Ctl theme={theme} icon="refresh" label="Restart" show onPress={() => void handleRestart()} />
         </View>
       ) : null}
 
@@ -1155,7 +1163,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       ) : null}
       {phase === 'saving' ? (
         <View style={[styles.overlay, { backgroundColor: theme.bg }]}>
-          <Text style={{ fontSize: 40 }}>🎭</Text>
+          <Icon name="theater" size={40} color={theme.accent} />
           <Text style={{ fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5, color: theme.text, marginTop: 10 }}>Scene complete</Text>
           <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted, marginTop: 6 }}>{saveStatus.text}</Text>
           {saveStatus.total ? (
@@ -1169,7 +1177,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       {deviceLoss ? (
         <View style={[styles.overlay, { backgroundColor: 'rgba(248,250,252,0.96)' }]}>
           <View style={[styles.overlayCard, { backgroundColor: theme.surface, alignItems: 'flex-start' }]}>
-            <View style={[styles.iconTile, { backgroundColor: theme.warningBg }]}><Feather name="mic-off" size={18} color={theme.warning} /></View>
+            <View style={[styles.iconTile, { backgroundColor: theme.warningBg }]}><Icon name="micOff" size={18} color={theme.warning} /></View>
             <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.text, marginTop: 10 }}>{deviceLoss}</Text>
             <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, lineHeight: 19, marginTop: 6 }}>
               Your scene is paused at line {step + 1}. Nothing you have recorded is lost — we will pick up from here.
@@ -1266,7 +1274,7 @@ function PulseDot({ color }: { color: string }) {
 // Android bottom-bar layout) gives the label the slot's full width. A hidden
 // control keeps its slot so the others never move under the actor's thumb.
 function Ctl({ theme, icon, label, show, disabled, onPress }: {
-  theme: T; icon: keyof typeof Feather.glyphMap; label: string; show: boolean; disabled?: boolean; onPress: () => void;
+  theme: T; icon: IconName; label: string; show: boolean; disabled?: boolean; onPress: () => void;
 }) {
   if (!show) return <View style={{ flex: 1 }} />;
   return (
@@ -1278,7 +1286,7 @@ function Ctl({ theme, icon, label, show, disabled, onPress }: {
       accessibilityState={{ disabled: Boolean(disabled) }}
       style={[styles.ctl, { borderColor: theme.border, backgroundColor: theme.surface, opacity: disabled ? 0.4 : 1 }]}
     >
-      <Feather name={icon} size={16} color={theme.muted} />
+      <Icon name={icon} size={16} color={theme.muted} />
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.2} style={{ fontFamily: fonts.semibold, fontSize: 11, color: theme.muted }}>{label}</Text>
     </TouchableOpacity>
   );

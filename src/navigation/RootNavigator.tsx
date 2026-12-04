@@ -17,6 +17,7 @@ import StudioScreen from '../screens/StudioScreen';
 import TakeReviewScreen from '../screens/TakeReviewScreen';
 import SessionResultsScreen from '../screens/SessionResultsScreen';
 import BillingScreen from '../screens/BillingScreen';
+import ChangePasswordScreen from '../screens/ChangePasswordScreen';
 import HistoryScriptScreen from '../screens/HistoryScriptScreen';
 import DeviceRecordingsScreen from '../screens/DeviceRecordingsScreen';
 import FeedbackScreen from '../screens/FeedbackScreen';
@@ -48,6 +49,7 @@ export default function RootNavigator() {
       <Stack.Screen name="ScriptEditor" component={ScriptEditorScreen} />
       <Stack.Screen name="SessionResults" component={SessionResultsScreen} />
       <Stack.Screen name="Billing" component={BillingScreen} />
+      <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} />
       <Stack.Screen name="HistoryScript" component={HistoryScriptScreen} />
       <Stack.Screen name="DeviceRecordings" component={DeviceRecordingsScreen} />
       <Stack.Screen name="Feedback" component={FeedbackScreen} />

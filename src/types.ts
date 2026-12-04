@@ -388,6 +388,7 @@ export type RootStackParamList = {
   /** `recordingId`: the take as kept on this phone (lib/recordings). */
   TakeReview: { id?: string; uri: string; durationMs: number; recordingId?: string };
   Billing: undefined;
+  ChangePassword: undefined;
   /** The web's /history/:id — one script's rehearsals and self-tapes. */
   HistoryScript: { id: string };
   /** Recordings kept on this phone; `open` expands one on arrival. */

@@ -13,6 +13,11 @@
       "extends": "dev",
       "ios": { "simulator": true }
     },
+    "preview": {
+      "environment": "production",
+      "distribution": "internal",
+      "android": { "buildType": "apk" }
+    },
     "production": {
       "autoIncrement": true,
       "android": { "buildType": "app-bundle" }

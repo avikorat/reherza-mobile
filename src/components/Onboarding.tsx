@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity, PanResponder } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Icon from './Icon';
+import type { IconName } from './icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import GradientButton from './GradientButton';
 import { Logo } from './Bits';
@@ -8,11 +9,11 @@ import { useTheme } from '../ThemeContext';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
 
 // The web's first-run tutorial (components/Onboarding.tsx), same five steps and
-// copy. ponytail: Feather glyphs stand in for the web's hand-drawn step art.
-const STEPS: Array<{ icon: keyof typeof Feather.glyphMap; title: string; blurb: string }> = [
+// copy. ponytail: platform icons stand in for the web's hand-drawn step art.
+const STEPS: Array<{ icon: IconName; title: string; blurb: string }> = [
   { icon: 'upload', title: 'Bring in your scene', blurb: 'Paste your dialogue or upload a script — Reherza pulls out every character and line for you.' },
   { icon: 'list', title: 'Review the dialogue', blurb: "Check the parsed lines, fix anything that looks off, and pick the role you're playing." },
-  { icon: 'volume-2', title: 'Cast your AI readers', blurb: 'Give every other character a distinct voice, then preview it before you run the scene.' },
+  { icon: 'speaker', title: 'Cast your AI readers', blurb: 'Give every other character a distinct voice, then preview it before you run the scene.' },
   { icon: 'mic', title: 'Practice hands-free', blurb: 'Your scene partner speaks, your mic listens, and you get live word-by-word feedback as you go.' },
   { icon: 'video', title: 'Roll your self-tape', blurb: "When you're ready, capture a clean take in Self-Tape Mode and save it for your audition." },
 ];
@@ -55,9 +56,9 @@ export default function Onboarding({ open, onClose }: { open: boolean; onClose: 
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => { onClose(); setIndex(0); }} style={styles.skip} accessibilityRole="button">
             <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.muted }}>Skip</Text>
           </TouchableOpacity>
-          <View style={{ alignItems: 'center', paddingTop: 26 }}><Logo size={17} /></View>
+          <View style={{ alignItems: 'center', paddingTop: 26 }}><Logo height={32} /></View>
           <View style={[styles.art, { backgroundColor: theme.accentBg, borderColor: theme.accentRing }]}>
-            <Feather name={step.icon} size={44} color={theme.accent} />
+            <Icon name={step.icon} size={44} color={theme.accent} />
           </View>
           <View style={{ paddingHorizontal: 28, paddingTop: 22, alignItems: 'center' }}>
             <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1.6, color: theme.accent, marginBottom: 6 }}>STEP {index + 1}</Text>

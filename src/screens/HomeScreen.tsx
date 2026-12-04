@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, ActivityIndicator, Alert } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, ActivityIndicator, Alert, TextInput } from 'react-native';
+import Icon from '../components/Icon';
 import { useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
 import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -12,15 +12,15 @@ import UsageMeter from '../components/UsageMeter';
 import Onboarding, { useOnboarding } from '../components/Onboarding';
 import { MiniParseProgress } from '../components/ParseProgress';
 import { useToast } from '../components/Toast';
-import { Logo } from '../components/Bits';
+import { MoreButton } from '../components/Bits';
 import AccountMenu from '../components/AccountMenu';
 import { useTheme } from '../ThemeContext';
-import { useAuth } from '../AuthContext';
 import { Dashboard, Feedback, Projects, Usage } from '../api';
-import { formatScriptTitle, isAllowanceFailure, spokenDialogueCount } from '../lib/format';
+import { formatScriptTitle, isAllowanceFailure, nameCase, spokenDialogueCount } from '../lib/format';
+import { showMenu } from '../lib/menu';
 import { useOffline } from '../lib/offline';
 import { syncScenes } from '../lib/sceneSync';
-import { fonts, radii, PRESS_OPACITY } from '../theme';
+import { fonts, radii, palette, PRESS_OPACITY } from '../theme';
 import type { Project, RootStackParamList, TabParamList, UsageInfo } from '../types';
 
 type Props = CompositeScreenProps<
@@ -38,7 +38,6 @@ let feedbackAsked = false;
 export default function HomeScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const tabBarHeight = useBottomTabBarHeight();
-  const { user } = useAuth();
   const toast = useToast();
   const onboarding = useOnboarding();
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -48,6 +47,8 @@ export default function HomeScreen({ navigation }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [showAllAttention, setShowAllAttention] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState('');
   const offline = useOffline();
 
   const load = useCallback(async () => {
@@ -97,7 +98,6 @@ export default function HomeScreen({ navigation }: Props) {
   const list = projects || [];
   const needsAttention = list.filter((p) => p.parseStatus === 'failed');
   const grid = list.filter((p) => p.parseStatus !== 'failed');
-  const first = (user?.name || '').split(' ')[0];
 
   const remove = (p: Project) =>
     Alert.alert(`Delete "${formatScriptTitle(p.title)}"?`, undefined, [
@@ -137,38 +137,37 @@ export default function HomeScreen({ navigation }: Props) {
       : navigation.navigate('NewScript');
 
   const shownAttention = showAllAttention ? needsAttention : needsAttention.slice(0, 3);
+  const q = query.trim().toLowerCase();
+  const shown = q ? grid.filter((p) => formatScriptTitle(p.title).toLowerCase().includes(q)) : grid;
 
+  const rowMenu = (p: Project) =>
+    showMenu([
+      { label: 'View history', onPress: () => navigation.navigate('HistoryScript', { id: p.id }) },
+      { label: 'Delete script', destructive: true, onPress: () => remove(p) },
+    ], formatScriptTitle(p.title));
+
+  // Design spec v5, screen 02: title, New Script, credits, the three totals in
+  // columns, then the scripts as one grouped list with a menu on each row.
   return (
     <Screen padded={false} edges={SCREEN_EDGES_TABS}>
       <View style={styles.topbar}>
-        <Logo size={17} />
         <AccountMenu />
       </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: tabBarHeight + 24, gap: 16 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={theme.accent} />}
       >
-        <View>
-          <Text style={[styles.title, { color: theme.text }]}>My Dashboard</Text>
-          <Text style={[styles.sub, { color: theme.muted }]}>Welcome back{first ? `, ${first}` : ''}. Ready to rehearse?</Text>
-        </View>
+        <Text style={[styles.title, { color: theme.text }]} accessibilityRole="header">My Scripts</Text>
 
-        {/* Two secondaries split one row; the primary takes the row below, as
-            the web lays them out on a phone. */}
-        <View style={{ gap: 10 }}>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <OutlineButton icon="clock" label="History" small flex onPress={() => navigation.navigate('Main', { screen: 'History' })} />
-            <OutlineButton icon="book-open" label="Reherza Library" small flex onPress={() => navigation.navigate('Main', { screen: 'Library' })} />
-          </View>
-          <GradientButton label="+ New Script" disabled={newScriptDisabled} onPress={newScript} style={newScriptDisabled ? { opacity: 0.6 } : undefined} />
-        </View>
+        <GradientButton icon="plus" label="New Script" disabled={newScriptDisabled} onPress={newScript} />
 
         {offline ? (
           <Card style={{ borderLeftWidth: 3, borderLeftColor: theme.warningFill }}>
-            <Text style={{ fontFamily: fonts.bold, fontSize: 13.5, color: theme.text }}>You're offline</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: theme.muted, marginTop: 4 }}>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.text }}>You're offline</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
               Your scenes are saved on this phone, so you can keep rehearsing. Partners play their saved voices from scenes you've rehearsed online. Runs recorded offline stay on this phone and aren't analyzed.
             </Text>
           </Card>
@@ -178,26 +177,26 @@ export default function HomeScreen({ navigation }: Props) {
 
         {error ? (
           <Card>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.destructive }}>{error}</Text>
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={load} style={{ marginTop: 8, minHeight: 32, justifyContent: 'center' }} accessibilityRole="button">
-              <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.accent }}>Try again</Text>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.destructive }}>{error}</Text>
+            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={load} style={{ marginTop: 4, minHeight: 44, justifyContent: 'center' }} accessibilityRole="button">
+              <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.accent }}>Try again</Text>
             </TouchableOpacity>
           </Card>
         ) : null}
 
         {stats && list.length > 0 ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 22, rowGap: 6 }}>
+          <Card padding={0} style={styles.stats}>
             {[
               { label: 'Scripts', value: list.length },
               { label: 'Sessions', value: stats.totalSessions },
               { label: 'Lines rehearsed', value: stats.totalLinesRehearsed },
-            ].map((s) => (
-              <View key={s.label} style={{ flexDirection: 'row', alignItems: 'baseline', gap: 7 }}>
-                <Text style={{ fontFamily: fonts.heavy, fontSize: 22, color: theme.text }}>{s.value}</Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>{s.label}</Text>
+            ].map((st, i) => (
+              <View key={st.label} accessible accessibilityLabel={`${st.value} ${st.label}`} style={[styles.stat, i > 0 && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.divider }]}>
+                <Text style={[styles.statValue, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>{st.value.toLocaleString()}</Text>
+                <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }} numberOfLines={1}>{st.label}</Text>
               </View>
             ))}
-          </View>
+          </Card>
         ) : null}
 
         {projects === null ? (
@@ -205,24 +204,21 @@ export default function HomeScreen({ navigation }: Props) {
         ) : list.length === 0 ? (
           <Card padding={24} style={{ alignItems: 'center' }}>
             <View style={[styles.emptyIcon, { backgroundColor: theme.accentBg }]}>
-              <Feather name="book-open" size={26} color={theme.accent} />
+              <Icon name="library" size={26} color={theme.accent} />
             </View>
-            <Text style={{ fontFamily: fonts.heavy, fontSize: 19, color: theme.text, marginBottom: 6 }}>Your studio is empty</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, color: theme.muted, textAlign: 'center', marginBottom: 18 }}>
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 20, color: theme.text, marginBottom: 6 }}>Your studio is empty</Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: theme.muted, textAlign: 'center', marginBottom: 18 }}>
               Upload a script, choose your character, and start rehearsing with your scene partner.
             </Text>
             <View style={{ gap: 10, alignSelf: 'stretch' }}>
               <GradientButton label="Browse the Reherza Library" onPress={() => navigation.navigate('Main', { screen: 'Library' })} />
               <OutlineButton label="Upload your own script" onPress={newScript} />
             </View>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginTop: 14, textAlign: 'center' }}>
-              No script? Start with a ready-made scene from the Reherza Library.
-            </Text>
-            <View style={{ alignSelf: 'stretch', borderTopWidth: 1, borderTopColor: theme.border, marginTop: 20, paddingTop: 18 }}>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginBottom: 10, textAlign: 'center' }}>Format your script like this:</Text>
+            <View style={{ alignSelf: 'stretch', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider, marginTop: 20, paddingTop: 18 }}>
+              <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, marginBottom: 10, textAlign: 'center' }}>Format your script like this:</Text>
               <View style={{ backgroundColor: theme.surfaceAlt, borderRadius: 10, padding: 12, gap: 3 }}>
                 {[['MAYA', "I thought you weren't coming."], ['LEO', "I almost didn't."], ['MAYA', 'Then why are you here?']].map(([who, line], i) => (
-                  <Text key={i} style={{ fontFamily: fonts.medium, fontSize: 12.5, color: theme.text, opacity: 0.8 }}>
+                  <Text key={i} style={{ fontFamily: fonts.medium, fontSize: 13, color: theme.text }}>
                     <Text style={{ fontFamily: fonts.bold, color: theme.accent }}>{who}:</Text> {line}
                   </Text>
                 ))}
@@ -233,17 +229,17 @@ export default function HomeScreen({ navigation }: Props) {
           <>
             {needsAttention.length ? (
               <Card padding={16} style={{ borderLeftWidth: 3, borderLeftColor: theme.warningFill }}>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: theme.warning, marginBottom: 2 }}>
+                <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.warning, marginBottom: 2 }}>
                   {needsAttention.length} script{needsAttention.length === 1 ? ' needs' : 's need'} your attention
                 </Text>
                 {shownAttention.map((p, i) => {
                   const limitStopped = isAllowanceFailure(p.parseErrorCode);
                   const canReprocess = limitStopped && creditsAvailable;
                   return (
-                    <View key={p.id} style={[{ paddingVertical: 12, gap: 10 }, i > 0 && { borderTopWidth: 1, borderTopColor: theme.divider }]}>
+                    <View key={p.id} style={[{ paddingVertical: 12, gap: 10 }, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
                       <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptDetail', { id: p.id })} accessibilityRole="link">
-                        <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 14, color: theme.text }}>{formatScriptTitle(p.title)}</Text>
-                        <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>
+                        <Text numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 17, color: theme.text }}>{formatScriptTitle(p.title)}</Text>
+                        <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>
                           {limitStopped
                             ? canReprocess ? 'Parsing paused for credits — you have enough now' : 'Parsing paused — you ran out of credits'
                             : "We couldn't read this file — it may be scanned or image-only"}
@@ -259,75 +255,71 @@ export default function HomeScreen({ navigation }: Props) {
                   );
                 })}
                 {needsAttention.length > shownAttention.length ? (
-                  <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setShowAllAttention(true)} style={{ borderTopWidth: 1, borderTopColor: theme.divider, paddingTop: 10, alignItems: 'center' }} accessibilityRole="button">
-                    <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: theme.accent }}>Show {needsAttention.length - shownAttention.length} more</Text>
+                  <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setShowAllAttention(true)} style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider, minHeight: 44, alignItems: 'center', justifyContent: 'center' }} accessibilityRole="button">
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.accent }}>Show {needsAttention.length - shownAttention.length} more</Text>
                   </TouchableOpacity>
                 ) : null}
               </Card>
             ) : null}
 
-            {grid.map((p) => {
-              const processing = p.parseStatus === 'processing';
-              const speakers = p.speakers || [];
-              const hasCharacter = !!(p.selectedCharacters?.length || p.selectedCharacter);
-              const title = formatScriptTitle(p.title);
-              return (
-                <Card key={p.id} padding={18} style={{ gap: 10 }}>
-                  <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                    onPress={() => remove(p)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Delete ${title}`}
-                    hitSlop={8}
-                    style={styles.delete}
-                  >
-                    <Text style={{ fontSize: 18, lineHeight: 20, color: theme.muted }}>×</Text>
+            {grid.length ? (
+              <View style={{ gap: 10 }}>
+                <View style={styles.sectionRow}>
+                  <Text style={[styles.section, { color: theme.text }]} accessibilityRole="header">Recent scripts</Text>
+                  <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => { setSearching((v) => !v); setQuery(''); }} accessibilityRole="button" accessibilityLabel={searching ? 'Close search' : 'Search scripts'} style={styles.icon44}>
+                    <Icon name={searching ? 'close' : 'search'} size={20} color={theme.accent} />
                   </TouchableOpacity>
-                  <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptDetail', { id: p.id })} accessibilityRole="link">
-                    <Text numberOfLines={2} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 21, color: theme.text, paddingRight: 28, marginBottom: 6 }}>{title}</Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                      {processing ? (
-                        <View style={[styles.chip, { backgroundColor: theme.warningBg }]}>
-                          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.warning }} />
-                          <Text style={[styles.chipText, { color: theme.warning }]}>Processing…</Text>
-                        </View>
-                      ) : (
-                        <>
-                          {hasCharacter ? (
-                            <View style={[styles.chip, { backgroundColor: theme.accentBg }]}>
-                              <Text style={[styles.chipText, { color: theme.accent }]}>
-                                {(p.selectedCharacters?.length ?? 0) > 1 ? p.selectedCharacters!.join(' & ') : p.selectedCharacters?.[0] || p.selectedCharacter}
-                              </Text>
-                            </View>
-                          ) : null}
-                          <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>
-                            {speakers.length} char{speakers.length !== 1 ? 's' : ''} · {spokenDialogueCount(p.parsedLines)} lines
-                          </Text>
-                        </>
-                      )}
-                    </View>
-                  </TouchableOpacity>
-                  {processing ? <MiniParseProgress startedAt={p.parseStartedAt} /> : null}
-                  {!processing && (p.sessionCount ?? 0) > 0 ? (
-                    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('Main', { screen: 'History' })} accessibilityRole="link" style={{ alignSelf: 'flex-start', minHeight: 28, justifyContent: 'center' }}>
-                      <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>
-                        {p.sessionCount} session{p.sessionCount !== 1 ? 's' : ''} · view history
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {processing ? (
-                    <OutlineButton small label="Parsing…" onPress={undefined} style={{ opacity: 0.6 }} />
-                  ) : !hasCharacter ? (
-                    <OutlineButton small label="Set up" onPress={() => navigation.navigate('ScriptDetail', { id: p.id })} />
+                </View>
+                {searching ? (
+                  <TextInput
+                    autoFocus
+                    value={query}
+                    onChangeText={setQuery}
+                    placeholder="Search scripts"
+                    placeholderTextColor={theme.muted}
+                    returnKeyType="search"
+                    clearButtonMode="while-editing"
+                    accessibilityLabel="Search scripts"
+                    style={[styles.search, { backgroundColor: theme.key === 'stage' ? theme.surfaceAlt : palette.slate200, color: theme.text }]}
+                  />
+                ) : null}
+                <Card padding={0}>
+                  {shown.map((p, i) => {
+                    const processing = p.parseStatus === 'processing';
+                    const roles = p.selectedCharacters?.length ? p.selectedCharacters : p.selectedCharacter ? [p.selectedCharacter] : [];
+                    const title = formatScriptTitle(p.title);
+                    const chars = (p.speakers || []).length;
+                    const meta = [roles.map(nameCase).join(' & ') || 'Choose your role', `${chars} character${chars === 1 ? '' : 's'}`, `${spokenDialogueCount(p.parsedLines)} lines`].join(' · ');
+                    return (
+                      <View key={p.id} style={[styles.row, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
+                        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptDetail', { id: p.id })} accessibilityRole="button" accessibilityLabel={title} style={{ flex: 1, paddingVertical: 12 }}>
+                          <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.text }]}>{title}</Text>
+                          {processing ? (
+                            <>
+                              <Text style={[styles.rowMeta, { color: theme.warning }]}>Processing…</Text>
+                              <View style={{ marginTop: 6 }}><MiniParseProgress startedAt={p.parseStartedAt} /></View>
+                            </>
+                          ) : (
+                            <Text numberOfLines={2} style={[styles.rowMeta, { color: theme.muted }]}>{meta}</Text>
+                          )}
+                        </TouchableOpacity>
+                        {!processing && (p.sessionCount ?? 0) > 0 ? (
+                          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('HistoryScript', { id: p.id })} accessibilityRole="link" style={styles.sessions}>
+                            <Text style={{ fontFamily: fonts.regular, fontSize: 15, color: theme.accent }}>{p.sessionCount} session{p.sessionCount !== 1 ? 's' : ''}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        <MoreButton label={`Actions for ${title}`} onPress={() => rowMenu(p)} />
+                      </View>
+                    );
+                  })}
+                  {q && !shown.length ? (
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 15, color: theme.muted, padding: 16 }}>No scripts match “{query.trim()}”.</Text>
                   ) : null}
                 </Card>
-              );
-            })}
+              </View>
+            ) : null}
           </>
         )}
-
-        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onboarding.reopen} accessibilityRole="button" style={{ alignSelf: 'center', minHeight: 44, justifyContent: 'center' }}>
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.muted }}>How it works</Text>
-        </TouchableOpacity>
       </ScrollView>
 
       <Onboarding open={onboarding.open} onClose={onboarding.dismiss} />
@@ -336,11 +328,18 @@ export default function HomeScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 10 },
-  title: { fontFamily: fonts.heavy, fontSize: 27, letterSpacing: -0.6 },
-  sub: { fontFamily: fonts.regular, fontSize: 13.5, marginTop: 4 },
+  topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 12, minHeight: 44 },
+  title: { fontFamily: fonts.bold, fontSize: 34, letterSpacing: -0.6 },
+  stats: { flexDirection: 'row', paddingVertical: 14 },
+  stat: { flex: 1, alignItems: 'center', paddingHorizontal: 6, gap: 2 },
+  statValue: { fontFamily: fonts.semibold, fontSize: 28, letterSpacing: -0.5, fontVariant: ['tabular-nums'] },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  section: { fontFamily: fonts.semibold, fontSize: 20 },
+  search: { minHeight: 40, borderRadius: 10, paddingHorizontal: 12, fontFamily: fonts.regular, fontSize: 17 },
+  row: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 4, gap: 4 },
+  rowTitle: { fontFamily: fonts.semibold, fontSize: 17 },
+  rowMeta: { fontFamily: fonts.regular, fontSize: 15, marginTop: 2 },
+  sessions: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   emptyIcon: { width: 64, height: 64, borderRadius: radii.cardSm, alignItems: 'center', justifyContent: 'center', marginBottom: 18 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 3, borderRadius: radii.pill },
-  chipText: { fontFamily: fonts.semibold, fontSize: 11.5 },
-  delete: { position: 'absolute', top: 6, right: 6, zIndex: 1, width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18 },
 });

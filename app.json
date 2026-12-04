@@ -17,6 +17,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.reherza.app",
+      "usesAppleSignIn": true,
       "config": {
         "usesNonExemptEncryption": false
       },

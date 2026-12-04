@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import Icon from '../components/Icon';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
 import GradientButton from '../components/GradientButton';
@@ -148,7 +148,7 @@ export default function FeedbackScreen({ navigation, route }: Props) {
                   accessibilityState={{ selected: form.ratings[section.key] === n }}
                   style={styles.star}
                 >
-                  <Feather name="star" size={28} color={(form.ratings[section.key] ?? 0) >= n ? theme.accent : theme.borderStrong} />
+                  <Icon name={(form.ratings[section.key] ?? 0) >= n ? 'starFill' : 'star'} size={28} color={(form.ratings[section.key] ?? 0) >= n ? theme.accent : theme.borderStrong} />
                 </TouchableOpacity>
               ))}
               {rated ? (
