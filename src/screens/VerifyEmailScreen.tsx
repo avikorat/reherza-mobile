@@ -94,13 +94,16 @@ export default function VerifyEmailScreen({ navigation, route }: Props) {
 
   return (
     <Screen keyboardAvoiding>
+      {/* The back button stays put while the form scrolls. */}
+      <View style={{ paddingTop: 8 }}>
+        <BackButton onPress={() => navigation.goBack()} />
+      </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingTop: 8, paddingBottom: 24 }}
+        contentContainerStyle={{ paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        <BackButton onPress={() => navigation.goBack()} />
 
         <LinearGradient
           colors={brandGradient}
@@ -115,7 +118,7 @@ export default function VerifyEmailScreen({ navigation, route }: Props) {
         <Text style={[styles.h1, { color: theme.text }]}>Check your email</Text>
         <Text style={[styles.sub, { color: theme.muted }]}>
           We sent a code to{'\n'}
-          <Text style={{ color: theme.text, fontFamily: fonts.semibold }}>{destination}</Text>
+          <Text style={{ color: theme.text, ...fonts.semibold }}>{destination}</Text>
         </Text>
 
         <View style={styles.codeRow}>
@@ -159,24 +162,24 @@ export default function VerifyEmailScreen({ navigation, route }: Props) {
         )}
 
         <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 22 }}>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted }}>Didn't get the code? </Text>
+          <Text style={{ ...fonts.regular, fontSize: 14, color: theme.muted }}>Didn't get the code? </Text>
           {resendIn > 0 ? (
-            <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: theme.accent }}>
+            <Text style={{ ...fonts.bold, fontSize: 14, color: theme.accent }}>
               Resend in 0:{String(resendIn).padStart(2, '0')}
             </Text>
           ) : (
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void resend()}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: theme.accent }}>Resend code</Text>
+              <Text style={{ ...fonts.bold, fontSize: 14, color: theme.accent }}>Resend code</Text>
             </TouchableOpacity>
           )}
         </View>
-        <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, textAlign: 'center', marginTop: 8 }}>
+        <Text style={{ ...fonts.regular, fontSize: 12, color: theme.muted, textAlign: 'center', marginTop: 8 }}>
           Codes can take a minute to arrive — check your spam folder too.
         </Text>
         <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 14 }}>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, color: theme.muted }}>Wrong email? </Text>
+          <Text style={{ ...fonts.regular, fontSize: 13.5, color: theme.muted }}>Wrong email? </Text>
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.goBack()} accessibilityRole="link">
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: theme.accent }}>Go back</Text>
+            <Text style={{ ...fonts.semibold, fontSize: 13.5, color: theme.accent }}>Go back</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -189,12 +192,12 @@ const styles = StyleSheet.create({
     width: 66, height: 66, borderRadius: radii.card, alignItems: 'center', justifyContent: 'center',
     marginTop: 44, marginBottom: 26,
   },
-  h1: { fontFamily: fonts.heavy, fontSize: 30, letterSpacing: -0.7, lineHeight: 34, marginBottom: 8 },
-  sub: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 22, marginBottom: 34 },
+  h1: { ...fonts.heavy, fontSize: 30, letterSpacing: -0.7, lineHeight: 34, marginBottom: 8 },
+  sub: { ...fonts.regular, fontSize: 15, lineHeight: 22, marginBottom: 34 },
   codeRow: { flexDirection: 'row', gap: 10, marginBottom: 24 },
-  error: { fontFamily: fonts.semibold, fontSize: 13, textAlign: 'center', marginBottom: 12 },
+  error: { ...fonts.semibold, fontSize: 13, textAlign: 'center', marginBottom: 12 },
   cell: {
     flex: 1, aspectRatio: 1, borderRadius: radii.field, textAlign: 'center',
-    fontFamily: fonts.semibold, fontSize: 28,
+    ...fonts.semibold, fontSize: 28,
   },
 });

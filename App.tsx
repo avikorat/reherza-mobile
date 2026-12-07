@@ -3,14 +3,7 @@ import { View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import {
-  useFonts,
-  Manrope_400Regular,
-  Manrope_500Medium,
-  Manrope_600SemiBold,
-  Manrope_700Bold,
-  Manrope_800ExtraBold,
-} from '@expo-google-fonts/manrope';
+import { useFonts, Roboto_400Regular, Roboto_500Medium, Roboto_700Bold } from '@expo-google-fonts/roboto';
 
 import { ThemeProvider } from './src/ThemeContext';
 import { AuthProvider, useAuth } from './src/AuthContext';
@@ -55,14 +48,12 @@ function Root({ fontsLoaded }: { fontsLoaded: boolean }) {
 }
 
 export default function App() {
-  // Manrope is the one project typeface — weight carries the hierarchy, exactly
-  // as on the web (see src/theme.ts).
+  // iOS uses the system font (SF Pro); Android loads Roboto, Material's
+  // typeface, as its design review asks (see src/theme.ts).
   const [fontsLoaded] = useFonts({
-    Manrope_400Regular,
-    Manrope_500Medium,
-    Manrope_600SemiBold,
-    Manrope_700Bold,
-    Manrope_800ExtraBold,
+    Roboto_400Regular,
+    Roboto_500Medium,
+    Roboto_700Bold,
   });
 
   return (

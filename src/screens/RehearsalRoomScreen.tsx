@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Animated, Easing, AppState } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Animated, Easing, AppState, Modal, ScrollView } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Icon from '../components/Icon';
 import type { IconName } from '../components/icons';
@@ -9,12 +9,14 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
 import Waveform from '../components/Waveform';
 import GradientButton from '../components/GradientButton';
-import { BackButton, ProgressBar } from '../components/Bits';
+import { BackButton, IconButton, IconTile, ListRow, NavBar, ProgressBar } from '../components/Bits';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatScriptTitle, nameCase } from '../lib/format';
 import { useTheme } from '../ThemeContext';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../AuthContext';
 import {
-  ApiError, Projects, Sessions, Speech, Storage, Tts, Usage, Voices, myCharacters, playableLines,
+  ApiError, Projects, Sessions, Speech, Storage, Tts, Usage, Voices, myCharacters, playableLines, scriptTextOf,
   type AnalyzeDeliveryBody, type PrepBatch,
 } from '../api';
 import { micPermission, putFile, type MicPermission, type RecordedAudio } from '../lib/audio';
@@ -25,7 +27,7 @@ import { closeEngine, configureSession, playClip, prepareClip as preloadClip, st
 import { levelWindow } from '../lib/pcm';
 import { pickLocalEngine, releaseLocalStt, startLocalSession, type LocalSpeechSession } from '../lib/localStt';
 import * as FileSystem from 'expo-file-system/legacy';
-import { askMicrophone, openSettingsForPermission } from '../lib/permissions';
+import { askMicrophone, openSettingsForPermission, useOnForeground } from '../lib/permissions';
 import { useReduceMotion } from '../lib/motion';
 import {
   buildSequence, clip, estimateDuration, expectedMs, findRedoStep, followProgress, hasBeat, LineTurn, newLevelGate, PATIENT_MS,
@@ -35,7 +37,7 @@ import { ensureSpeechPermission, startSpeechSession, type SpeechSession } from '
 import SpokenLine, { createSpokenStore } from '../components/SpokenLine';
 import DiagSheet from '../components/DiagSheet';
 import { diag, newRunId } from '../lib/diag';
-import { fonts, radii, palette, buttonSpacing, brandGradient, brandGradientLocations, gradientStart, gradientEnd, PRESS_OPACITY, controlPill } from '../theme';
+import { fonts, radii, palette, buttonSpacing, brandGradient, brandGradientLocations, gradientStart, gradientEnd, PRESS_OPACITY, controlPill, material, md, mdShape, typo } from '../theme';
 import type { LineResult, PlayableLine, Project, RecordingClip, RootStackParamList, SessionFeedback, TranscriptResult, UsageInfo } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RehearsalRoom'>;
@@ -291,7 +293,11 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     if (!project || !creditsChecked || blocked || phaseRef.current !== 'idle') return;
     // A refused mic doesn't block the scene: the run continues in manual mode
     // (Done Speaking only), exactly as the start card's notice promises.
-    setMic(await askMicrophone());
+    // Sent to Settings instead, the scene waits: it would otherwise start
+    // while they're there, in manual mode, whatever they choose.
+    const mic = await askMicrophone();
+    if (mic === 'settings') return;
+    setMic(mic);
     configureSession('rehearsal');
     // With the on-device models downloaded: our own recognizer
     // (Vosk for English, Whisper otherwise) for the run, fed only from your
@@ -344,23 +350,45 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         }
         // Hydrate the local cache — all server-side hits now, 3 at a time.
         let done = 0;
+        const refused: ApiError[] = [];
         await pool(aiSteps, 3, async (s) => {
           try {
             await getAi(s);
           } catch (e) {
             if (!(e instanceof ApiError && e.status === 402)) throw e;
+            refused.push(e);
+            diag('tts.fetch.refused', { run: runIdRef.current, line: sq[s], code: (e.body as { code?: string } | null)?.code ?? '' });
             prefetched.current.set(sq[s], Promise.resolve({ uri: null, mimeType: '', mock: true }));
           }
           done += 1;
           if (aliveRef.current) setPrep({ done, total: aiSteps.length });
         });
+        if (!aliveRef.current) return;
+        // Refused beyond the edited lines the server already said it withheld:
+        // never start a silent scene without saying why.
+        if (refused.length > (r.withheld ?? 0)) {
+          const message = refused[0].message || "You're out of credits, so your scene partner's lines can't be voiced.";
+          if (refused.length >= missing.length) {
+            // Not one missing line can be voiced: block, as an out-of-credits prepare does.
+            prefetched.current.clear();
+            setPrep(null);
+            setBlocked({ message, billingLocked: (refused[0].body as { billingLocked?: boolean } | null)?.billingLocked });
+            return;
+          }
+          limitShown.current = true;
+          showToast({ title: 'AI voice paused', description: `${refused.length} partner ${refused.length === 1 ? 'line' : 'lines'} will play as a silent read. ${message}`, variant: 'destructive' });
+        }
       } catch (e) {
         if (!aliveRef.current) return;
         setPrep(null);
         const body = e instanceof ApiError ? (e.body as { code?: string; error?: string; billingLocked?: boolean } | null) : null;
-        diag('tts.prepare.failed', { run: runIdRef.current, status: e instanceof ApiError ? e.status : -1, code: body?.code, message: e instanceof Error ? e.message : String(e) });
-        if (e instanceof ApiError && e.status === 0) {
-          // The server can't be reached: run on what's saved on the phone.
+        // A request that got no answer on a phone that is online is a dropped
+        // request, not offline: running on saved voices then played every new
+        // partner line as a silent read.
+        const deviceOffline = e instanceof ApiError && e.status === 0 && (await isOffline());
+        diag('tts.prepare.failed', { run: runIdRef.current, status: e instanceof ApiError ? e.status : -1, code: body?.code, deviceOffline, message: e instanceof Error ? e.message : String(e) });
+        if (deviceOffline) {
+          // The phone has no connection: run on what's saved on the phone.
           offline = true;
         } else if ((e instanceof ApiError && e.status === 402) || body?.code === 'insufficient_voice_allowance') {
           // Out of credits: block with the server's own wording (trial accounts
@@ -618,14 +646,17 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       audio,
     });
     if (audio && !offlineRef.current) {
+      // `idx` is the line's place in this room's list; the server knows it by
+      // its place in the script (lineIndex) and its words as written there.
+      const line = linesRef.current[idx];
       pendingTranscripts.current.set(
         idx,
         Speech.transcribe({
           audioBase64: audio.base64,
           mimeType: audio.mimeType,
           sessionId: sessionIdRef.current ?? undefined,
-          lineIndex: idx,
-          expected: linesRef.current[idx].text,
+          lineIndex: line.lineIndex,
+          expected: scriptTextOf(line),
         }).then((t) => {
           diag('transcribe.done', { run: runIdRef.current, line: idx, type: audio!.mimeType, bytes: file!.bytes, words: t?.transcript?.trim() ? t.transcript.trim().split(/\s+/).length : 0, confidence: t?.confidence, attested: !!t?.attestation });
           return t;
@@ -677,6 +708,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
     const sub = AppState.addEventListener('change', (st) => { if (st === 'background') void handlePause(); });
     return () => sub.remove();
   }, []);
+  // Back from Settings: the mic as it is now, so the start card and your next
+  // line use it without reopening the room.
+  useOnForeground(() => { void micPermission().then(setMic); });
 
   const handleResume = () => {
     if (phaseRef.current !== 'paused') return;
@@ -747,6 +781,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
 
   const retryMic = async () => {
     const perm = await askMicrophone();
+    if (perm === 'settings') return; // this card stays; one tap once back
     setMic(perm);
     if (perm === 'granted') { setDeviceLoss(null); handleResume(); }
     else setDeviceLoss('Your mic is switched off for Reherza');
@@ -832,8 +867,8 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           // 0 — an asrConfidence of 0 reads as "unintelligible" and sinks the score.
           const body: AnalyzeDeliveryBody = {
             audioBase64: audio.base64, mimeType: audio.mimeType, analysisId,
-            sessionId: sessionIdRef.current ?? undefined, projectId, lineIndex: a.lineIndex,
-            expected: line.text, speaker: line.speaker, sceneTitle: clip(project?.title, 600),
+            sessionId: sessionIdRef.current ?? undefined, projectId, lineIndex: line.lineIndex,
+            expected: scriptTextOf(line), speaker: line.speaker, sceneTitle: clip(project?.title, 600),
             emotion: line.emotion, intensity: line.intensity, action: clip(line.action, 600), deliveryNote: clip(line.deliveryNote, 600),
             contextBefore: sceneWindow(ls, a.lineIndex, -1), contextAfter: sceneWindow(ls, a.lineIndex, 1),
             measured: {
@@ -889,7 +924,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       notes: '',
       version: 4,
       analyzedLines: analyses.filter((a) => a.analyzed).length,
-      lines: analyses,
+      // Numbered as the script numbers them, which the server checks each
+      // line's transcript and analysis against; mismatched, it discards them.
+      lines: analyses.map((a) => ({ ...a, lineIndex: ls[a.lineIndex].lineIndex })),
       weakLineIndices: [],
       analysisSkipped: Boolean(skipped),
       analysisSkippedReason: skipped,
@@ -908,9 +945,9 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           const bytes = info.exists ? info.size ?? 0 : 0;
           const contentType = mimeOfFile(uri);
           const ext = contentType.includes('wav') ? 'wav' : contentType.includes('mp4') ? 'm4a' : 'mp3';
-          const ticket = await Storage.requestUploadUrl(`line-${idx}-${line.mine ? 'user' : 'ai'}.${ext}`, bytes, contentType);
+          const ticket = await Storage.requestUploadUrl(`line-${line.lineIndex}-${line.mine ? 'user' : 'ai'}.${ext}`, bytes, contentType);
           if (await putFile(ticket.uploadURL, uri, ticket.metadata?.contentType ?? contentType)) {
-            clips.push({ lineIndex: idx, speaker: line.speaker, role: line.mine ? 'user' : 'ai', text: line.text, objectPath: ticket.objectPath, mimeType: contentType });
+            clips.push({ lineIndex: line.lineIndex, speaker: line.speaker, role: line.mine ? 'user' : 'ai', text: line.text, objectPath: ticket.objectPath, mimeType: contentType });
           } else diag('clip.upload_failed', { run: runIdRef.current, line: idx, mine: line.mine, bytes, type: contentType });
         } catch (err) {
           // A dropped clip is not worth failing the save.
@@ -918,7 +955,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         }
       });
       diag('rehearsal.uploaded', { run: runIdRef.current, user: clips.filter((c) => c.role === 'user').length, ai: clips.filter((c) => c.role === 'ai').length });
-      if (clips.length) feedback.recording = { clips: clips.sort((a, b) => order.indexOf(a.lineIndex) - order.indexOf(b.lineIndex)) };
+      if (clips.length) feedback.recording = { clips: clips.sort((a, b) => a.lineIndex - b.lineIndex) };
     }
 
     setSaveStatus({ text: 'Wrapping up your session…' });
@@ -983,14 +1020,24 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
   const usage = usageRef.current;
   const overLimit = Boolean(usage?.exceeded || usage?.charsExceeded);
 
+  // Before the scene starts, a plain page under the nav bar: the title once,
+  // your role and the scene's length, the opening-speaker and microphone
+  // disclosure, the script, one start action (Android: Material review, 13;
+  // iOS: design review v7, 13).
+  const startIdle = idle && countdown == null;
+
   return (
     <Screen padded={false}>
+      {startIdle ? (
+        <NavBar title={material ? 'Rehearsal' : undefined} onBack={handleExit} />
+      ) : (
+      <>
       {/* Header */}
       <View style={styles.header}>
         <BackButton onPress={handleExit} />
         <View style={{ flex: 1, alignItems: 'center' }}>
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted }} numberOfLines={1}>{project.title}</Text>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.text }}>
+          <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.muted }} numberOfLines={1}>{project.title}</Text>
+          <Text style={{ ...fonts.bold, fontSize: 13, color: theme.text }}>
             {chars.join(' & ')} · {isFocus ? `${seq.length} focus lines` : `${seq.length} lines`}
           </Text>
         </View>
@@ -999,13 +1046,13 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           disabled={idle || phase === 'saving'}
           style={[styles.endBtn, { borderColor: theme.border, backgroundColor: theme.surface, opacity: idle ? 0 : 1 }]}
         >
-          <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: theme.text }}>End session</Text>
+          <Text style={{ ...fonts.bold, fontSize: 12, color: theme.text }}>End session</Text>
         </TouchableOpacity>
       </View>
 
       {isFocus && !idle ? (
         <View style={[styles.focusBanner, { backgroundColor: theme.warningBg }]}>
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.warning }}>
+          <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.warning }}>
             Focus mode · rehearsing your {focus!.length} weak line{focus!.length === 1 ? '' : 's'}
           </Text>
         </View>
@@ -1014,32 +1061,37 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
       <View style={{ paddingHorizontal: 24, marginTop: 6 }}>
         <ProgressBar progress={idle ? 0 : step / seq.length} height={3} track={theme.divider} />
       </View>
+      </>
+      )}
+
+      {startIdle ? (
+        <StartPage
+          theme={theme}
+          title={formatScriptTitle(project.title)}
+          chars={chars}
+          count={seq.length}
+          isFocus={isFocus}
+          ready={creditsChecked}
+          blocked={blocked}
+          manual={micState === 'denied'}
+          micState={micState}
+          overLimit={overLimit}
+          offline={offlineNow}
+          lines={seq.map((n) => lines[n]).filter(Boolean)}
+          onStart={() => void handleStart()}
+          onUpgrade={() => navigation.navigate('Billing')}
+          onOpenSettings={() => void openSettingsForPermission('microphone')}
+        />
+      ) : null}
 
       {/* Stage */}
-      <View style={styles.stage}>
-        {countdown != null ? null : idle ? (
-          <StartCard
-            theme={theme}
-            title={project.title}
-            chars={chars}
-            count={seq.length}
-            isFocus={isFocus}
-            ready={creditsChecked}
-            blocked={blocked}
-            manual={micState === 'denied'}
-            micState={micState}
-            overLimit={overLimit}
-            offline={offlineNow}
-            onStart={() => void handleStart()}
-            onUpgrade={() => navigation.navigate('Billing')}
-            onOpenSettings={() => void openSettingsForPermission('microphone')}
-          />
-        ) : (
+      <View style={[styles.stage, startIdle && { display: 'none' }]}>
+        {countdown != null || idle ? null : (
           <>
             {prev ? (
               <View style={{ opacity: 0.3, alignItems: 'center', marginBottom: 14 }}>
                 <Text style={[styles.eyebrow, { color: theme.muted }]}>{prev.speaker}</Text>
-                <Text style={{ fontFamily: fonts.regular, fontStyle: 'italic', fontSize: 13, color: theme.text }} numberOfLines={1}>“{prev.text}”</Text>
+                <Text style={{ ...fonts.regular, fontStyle: 'italic', fontSize: 13, color: theme.text }} numberOfLines={1}>“{prev.text}”</Text>
               </View>
             ) : null}
 
@@ -1072,7 +1124,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
                   <View style={[styles.meterTrack, { backgroundColor: theme.surfaceAlt }]}>
                     <Animated.View style={[styles.meterFill, { width: level.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }), backgroundColor: theme.tpYou }]} />
                   </View>
-                  <Text style={{ fontFamily: fonts.regular, fontStyle: 'italic', fontSize: 12, color: theme.muted }}>
+                  <Text style={{ ...fonts.regular, fontStyle: 'italic', fontSize: 12, color: theme.muted }}>
                     {manual ? "Manual mode, speech isn't being captured for this line." : listening ? 'Recording, speak your line, then pause.' : 'Getting ready…'}
                   </Text>
                 </View>
@@ -1080,17 +1132,17 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
             </Animated.View>
 
             {next && phase !== 'paused' ? (
-              <Text style={{ fontFamily: fonts.regular, fontStyle: 'italic', fontSize: 12.5, color: theme.muted, opacity: 0.6, marginTop: 14, textAlign: 'center' }} numberOfLines={1}>
+              <Text style={{ ...fonts.regular, fontStyle: 'italic', fontSize: 12.5, color: theme.muted, opacity: 0.6, marginTop: 14, textAlign: 'center' }} numberOfLines={1}>
                 Up next · {next.speaker}{next.mine ? ' (You)' : ''} — “{next.text}”
               </Text>
             ) : null}
             {/* Long-press opens the audio diagnostics (for testers). */}
-            <Text onLongPress={() => setDiagOpen(true)} style={{ fontFamily: fonts.semibold, fontSize: 11, color: theme.muted, opacity: 0.6, marginTop: 8 }}>
+            <Text onLongPress={() => setDiagOpen(true)} style={{ ...fonts.semibold, fontSize: 11, color: theme.muted, opacity: 0.6, marginTop: 8 }}>
               {step + 1} / {seq.length}
             </Text>
             {notice ? (
               <View style={[styles.toast, { backgroundColor: theme.warningBg }]}>
-                <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.warning, textAlign: 'center' }}>{notice}</Text>
+                <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.warning, textAlign: 'center' }}>{notice}</Text>
               </View>
             ) : null}
           </>
@@ -1118,7 +1170,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
           ) : phase === 'paused' ? (
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={handleResume} style={[styles.resumeBtn, { backgroundColor: theme.text }]}>
               <Icon name="playFill" size={16} color={theme.bg} />
-              <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.bg }}>Resume Scene</Text>
+              <Text style={{ ...fonts.bold, fontSize: 16, color: theme.bg }}>Resume Scene</Text>
             </TouchableOpacity>
           ) : phase === 'error' ? (
             <>
@@ -1129,7 +1181,7 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
                   onPress={() => { played.current.add(seq[step]); void processStep(step + 1); }}
                   style={[styles.skipBtn, { borderColor: theme.border, backgroundColor: theme.surface }]}
                 >
-                  <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: theme.text }}>Skip line →</Text>
+                  <Text style={{ ...fonts.bold, fontSize: 14, color: theme.text }}>Skip line →</Text>
                 </TouchableOpacity>
               </View>
             </>
@@ -1155,21 +1207,21 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         <View style={[styles.overlay, { backgroundColor: 'rgba(0,0,0,0.6)' }]}>
           <View style={[styles.overlayCard, { backgroundColor: theme.surface }]}>
             <Waveform color={theme.accent2Fill} bars={7} max={26} />
-            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.text, marginTop: 14 }}>Preparing your AI scene partner…</Text>
+            <Text style={{ ...fonts.bold, fontSize: 16, color: theme.text, marginTop: 14 }}>Preparing your AI scene partner…</Text>
             <View style={{ width: '100%', marginTop: 14 }}><ProgressBar progress={prep.done / prep.total} height={6} /></View>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted, marginTop: 8 }}>{prep.done}/{prep.total} lines</Text>
+            <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.muted, marginTop: 8 }}>{prep.done}/{prep.total} lines</Text>
           </View>
         </View>
       ) : null}
       {phase === 'saving' ? (
         <View style={[styles.overlay, { backgroundColor: theme.bg }]}>
           <Icon name="theater" size={40} color={theme.accent} />
-          <Text style={{ fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5, color: theme.text, marginTop: 10 }}>Scene complete</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted, marginTop: 6 }}>{saveStatus.text}</Text>
+          <Text style={{ ...fonts.heavy, fontSize: 24, letterSpacing: -0.5, color: theme.text, marginTop: 10 }}>Scene complete</Text>
+          <Text style={{ ...fonts.regular, fontSize: 14, color: theme.muted, marginTop: 6 }}>{saveStatus.text}</Text>
           {saveStatus.total ? (
             <View style={{ width: 220, marginTop: 14, alignItems: 'center', gap: 6 }}>
               <View style={{ alignSelf: 'stretch' }}><ProgressBar progress={(saveStatus.done ?? 0) / saveStatus.total} height={6} /></View>
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted }}>{saveStatus.done}/{saveStatus.total}</Text>
+              <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.muted }}>{saveStatus.done}/{saveStatus.total}</Text>
             </View>
           ) : <ActivityIndicator color={theme.accent} style={{ marginTop: 16 }} />}
         </View>
@@ -1178,8 +1230,8 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
         <View style={[styles.overlay, { backgroundColor: 'rgba(248,250,252,0.96)' }]}>
           <View style={[styles.overlayCard, { backgroundColor: theme.surface, alignItems: 'flex-start' }]}>
             <View style={[styles.iconTile, { backgroundColor: theme.warningBg }]}><Icon name="micOff" size={18} color={theme.warning} /></View>
-            <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.text, marginTop: 10 }}>{deviceLoss}</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, lineHeight: 19, marginTop: 6 }}>
+            <Text style={{ ...fonts.bold, fontSize: 16, color: theme.text, marginTop: 10 }}>{deviceLoss}</Text>
+            <Text style={{ ...fonts.regular, fontSize: 13, color: theme.muted, lineHeight: 19, marginTop: 6 }}>
               Your scene is paused at line {step + 1}. Nothing you have recorded is lost — we will pick up from here.
             </Text>
             <GradientButton small label="Done, try again" style={{ marginTop: 14, alignSelf: 'stretch' }} onPress={() => void retryMic()} />
@@ -1194,41 +1246,101 @@ export default function RehearsalRoomScreen({ navigation, route }: Props) {
 // ── Pieces ──────────────────────────────────────────────────────────────
 type T = ReturnType<typeof useTheme>['theme'];
 
-function StartCard({ theme, title, chars, count, isFocus, ready, blocked, manual, micState, overLimit, offline, onStart, onUpgrade, onOpenSettings }: {
+function StartPage({ theme, title, chars, count, isFocus, ready, blocked, manual, micState, overLimit, offline, lines, onStart, onUpgrade, onOpenSettings }: {
   theme: T; title: string; chars: string[]; count: number; isFocus: boolean; ready: boolean;
   blocked: { message: string; billingLocked?: boolean } | null; manual: boolean; micState: MicPermission; overLimit: boolean; offline: boolean;
-  onStart: () => void; onUpgrade: () => void; onOpenSettings: () => void;
+  lines: PlayableLine[]; onStart: () => void; onUpgrade: () => void; onOpenSettings: () => void;
 }) {
+  const insets = useSafeAreaInsets();
+  const [script, setScript] = useState(false);
   return (
-    <View style={[styles.startCard, { backgroundColor: theme.surface, borderColor: theme.border, shadowColor: theme.shadow }]}>
-      <Text style={[styles.eyebrow, { color: theme.accent2 }]}>{isFocus ? 'Focused practice' : 'Ready to rehearse'}</Text>
-      <Text style={{ fontFamily: fonts.heavy, fontSize: 26, letterSpacing: -0.6, color: theme.text, textAlign: 'center', marginTop: 8 }}>{title}</Text>
-      <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: theme.muted, textAlign: 'center', marginTop: 6 }}>
-        You are playing <Text style={{ fontFamily: fonts.bold, color: theme.text }}>{chars.join(' & ')}</Text> · {isFocus ? `${count} lines this round` : `${count} lines total`}
-      </Text>
+    <View style={{ flex: 1, paddingHorizontal: 20, paddingBottom: 16 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: material ? 16 : 8, paddingBottom: 16 }}>
+        <Text style={[typo.headline, { color: theme.text }]} accessibilityRole="header">{isFocus ? 'Focused practice' : 'Ready to rehearse'}</Text>
+        {material ? null : (
+          // iOS: one neutral card holds the title, the facts and the cue.
+          <View style={[styles.iosFacts, { backgroundColor: theme.surfaceAlt }]}>
+            <Text style={[typo.section, { color: theme.text }]}>{title}</Text>
+            <View style={{ flexDirection: 'row', gap: 16, marginTop: 14 }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[typo.small, { color: theme.muted }]}>{chars.length > 1 ? 'Your roles' : 'Your role'}</Text>
+                <Text style={[typo.titleLarge, { color: theme.text }]}>{chars.map(nameCase).join(' & ')}</Text>
+              </View>
+              <View style={{ gap: 2, alignItems: 'flex-end' }}>
+                <Text style={[typo.small, { color: theme.muted }]}>{isFocus ? 'This round' : 'Scene length'}</Text>
+                <Text style={[typo.titleLarge, { color: theme.text, fontVariant: ['tabular-nums'] }]}>{count} lines</Text>
+              </View>
+            </View>
+            <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: theme.divider, marginVertical: 14 }} />
+            <Text style={[typo.titleMedium, { color: theme.text }]}>{lines[0] && !lines[0].mine ? 'Scene partner speaks first' : 'You speak first'}</Text>
+            <Text style={[typo.small, { color: theme.muted, marginTop: 4 }]}>{manual ? 'Tap Done Speaking after each line.' : 'Microphone listens during the scene.'}</Text>
+          </View>
+        )}
+        {material ? (
+        <>
+        <Text style={[md.headline, { color: theme.text, marginTop: 20 }]}>{title}</Text>
 
-      {micState === 'denied' && !blocked ? (
-        <Notice theme={theme} text='Mic access is blocked, so auto-advance and scoring are off. Rehearse manually by tapping "Done Speaking" after each line, or' link="turn it on in Settings." onLink={onOpenSettings} />
-      ) : null}
-      {offline ? (
-        <Notice theme={theme} text="You're offline. Your partner plays the voices saved on this phone, and this run stays on your phone with no analysis." />
-      ) : null}
-      {overLimit && !blocked && !offline ? (
-        <Notice theme={theme} text="You've used all of this month's credits. You can still rehearse with cached voices." link="View usage" onLink={onUpgrade} />
-      ) : null}
-      {blocked ? (
-        <Notice theme={theme} text={blocked.message} link={blocked.billingLocked ? undefined : 'View usage'} onLink={onUpgrade} />
-      ) : null}
+        <View style={[styles.mdFacts, { backgroundColor: theme.surfaceAlt }]}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[md.body, { color: theme.muted }]}>{chars.length > 1 ? 'Your roles' : 'Your role'}</Text>
+            <Text style={{ ...fonts.medium, fontSize: 22, lineHeight: 28, color: theme.text }}>{chars.map(nameCase).join(' & ')}</Text>
+          </View>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[md.body, { color: theme.muted }]}>{isFocus ? 'This round' : 'Scene length'}</Text>
+            <Text style={{ ...fonts.medium, fontSize: 22, lineHeight: 28, color: theme.text }}>{count} lines</Text>
+          </View>
+        </View>
+
+        <Text style={{ ...fonts.medium, fontSize: 18, lineHeight: 24, color: theme.text, marginTop: 40 }}>
+          {lines[0] && !lines[0].mine ? 'Scene partner speaks first' : 'You speak first'}
+        </Text>
+        <Text style={[md.bodyLarge, { color: theme.muted, marginTop: 8 }]}>
+          {manual ? 'Tap Done Speaking after each line.' : 'Microphone listens during the scene.'}
+        </Text>
+        </>
+        ) : null}
+
+        {micState === 'denied' && !blocked ? (
+          <Notice theme={theme} text='Mic access is blocked, so auto-advance and scoring are off. Rehearse manually by tapping "Done Speaking" after each line, or' link="turn it on in Settings." onLink={onOpenSettings} />
+        ) : null}
+        {offline ? (
+          <Notice theme={theme} text="You're offline. Your partner plays the voices saved on this phone, and this run stays on your phone with no analysis." />
+        ) : null}
+        {overLimit && !blocked && !offline ? (
+          <Notice theme={theme} text="You've used all of this month's credits. You can still rehearse with cached voices." link="View usage" onLink={onUpgrade} />
+        ) : null}
+        {blocked ? (
+          <Notice theme={theme} text={blocked.message} link={blocked.billingLocked ? undefined : 'View usage'} onLink={onUpgrade} />
+        ) : null}
+
+        <View style={{ marginTop: material ? 24 : 16 }}>
+          <ListRow title="View script" leading={material ? undefined : <IconTile tint />} trailing="chevron" onPress={() => setScript(true)} />
+        </View>
+      </ScrollView>
 
       <GradientButton
         label={!ready ? 'Getting your scene ready…' : isFocus ? 'Start Focused Round' : 'Start Scene'}
         disabled={!ready || Boolean(blocked)}
         onPress={onStart}
-        style={{ marginTop: 22, alignSelf: 'stretch' }}
       />
-      <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginTop: 12 }}>
-        {manual ? 'tap Done Speaking after each line' : 'your partner speaks first · the mic listens while the scene runs'}
-      </Text>
+
+      {/* The script, read-only, over this page: closing it returns here. */}
+      <Modal visible={script} animationType="slide" onRequestClose={() => setScript(false)} statusBarTranslucent navigationBarTranslucent>
+        <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+          <View style={styles.mdSheetBar}>
+            <IconButton icon="close" label="Close script" onPress={() => setScript(false)} />
+            <Text numberOfLines={1} style={[typo.appBar, { flex: 1, marginLeft: 4, color: theme.text }]}>{title}</Text>
+          </View>
+          <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24, gap: 16 }}>
+            {lines.map((l, n) => (
+              <View key={`${l.lineIndex}-${n}`} style={{ gap: 2 }}>
+                <Text style={[typo.label, { color: l.mine ? theme.accent : theme.muted }]}>{nameCase(l.speaker)}{l.mine ? ' (you)' : ''}</Text>
+                <Text style={[typo.bodyLarge, { color: theme.text }]}>{l.text}</Text>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1236,8 +1348,8 @@ function StartCard({ theme, title, chars, count, isFocus, ready, blocked, manual
 function Notice({ theme, text, link, onLink }: { theme: T; text: string; link?: string; onLink?: () => void }) {
   return (
     <View style={[styles.notice, { backgroundColor: theme.warningBg }]}>
-      <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: theme.warning, lineHeight: 18 }}>
-        {text}{link ? <Text onPress={onLink} style={{ fontFamily: fonts.bold, textDecorationLine: 'underline' }}> {link}</Text> : null}
+      <Text style={{ ...fonts.regular, fontSize: 12.5, color: theme.warning, lineHeight: 18 }}>
+        {text}{link ? <Text onPress={onLink} style={{ ...fonts.bold, textDecorationLine: 'underline' }}> {link}</Text> : null}
       </Text>
     </View>
   );
@@ -1287,39 +1399,41 @@ function Ctl({ theme, icon, label, show, disabled, onPress }: {
       style={[styles.ctl, { borderColor: theme.border, backgroundColor: theme.surface, opacity: disabled ? 0.4 : 1 }]}
     >
       <Icon name={icon} size={16} color={theme.muted} />
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.2} style={{ fontFamily: fonts.semibold, fontSize: 11, color: theme.muted }}>{label}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.2} style={{ ...fonts.semibold, fontSize: 11, color: theme.muted }}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14 },
-  loadingText: { fontFamily: fonts.semibold, fontSize: 13 },
+  loadingText: { ...fonts.semibold, fontSize: 13 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 24, paddingVertical: 8 },
   endBtn: { ...controlPill, borderWidth: 1 },
   focusBanner: { alignItems: 'center', paddingVertical: 6, marginTop: 4 },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
-  eyebrow: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1.6, textTransform: 'uppercase' },
+  eyebrow: { ...fonts.bold, fontSize: 11, letterSpacing: 1.6, textTransform: 'uppercase' },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: radii.pill, paddingHorizontal: 14, height: 34, marginBottom: 16 },
-  pillText: { fontFamily: fonts.semibold, fontSize: 13 },
+  pillText: { ...fonts.semibold, fontSize: 13 },
   lineCard: { alignSelf: 'stretch', borderWidth: 2, borderRadius: radii.card, paddingVertical: 28, paddingHorizontal: 22, alignItems: 'center' },
-  speakerLabel: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', marginBottom: 14 },
-  lineText: { fontFamily: fonts.medium, fontSize: 25, lineHeight: 34, letterSpacing: -0.3, textAlign: 'center' },
+  speakerLabel: { ...fonts.bold, fontSize: 11, letterSpacing: 2, textTransform: 'uppercase', marginBottom: 14 },
+  lineText: { ...fonts.medium, fontSize: 25, lineHeight: 34, letterSpacing: -0.3, textAlign: 'center' },
   speechPanel: { alignSelf: 'stretch', borderTopWidth: 1, marginTop: 20, paddingTop: 14, gap: 10, alignItems: 'center' },
   meterTrack: { alignSelf: 'stretch', height: 8, borderRadius: 4, overflow: 'hidden' },
   meterFill: { height: '100%', borderRadius: 4 },
   toast: { marginTop: 14, borderRadius: radii.tile, paddingVertical: 8, paddingHorizontal: 12 },
-  hint: { fontFamily: fonts.regular, fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
+  hint: { ...fonts.regular, fontSize: 12.5, textAlign: 'center', lineHeight: 18 },
   doneBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: radii.card, paddingVertical: 20, shadowColor: palette.blue, shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 5 },
-  doneLabel: { fontFamily: fonts.bold, fontSize: 18, color: palette.white, letterSpacing: 0.3 },
+  doneLabel: { ...fonts.bold, fontSize: 18, color: palette.white, letterSpacing: 0.3 },
   resumeBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radii.card, paddingVertical: 18 },
   skipBtn: { ...controlPill, flex: 1, borderWidth: 1 },
   footer: { flexDirection: 'row', gap: buttonSpacing.rowGap, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 6, marginTop: 14, borderTopWidth: 1 },
   ctl: { flex: 1, minWidth: 0, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 6, borderWidth: 1, borderRadius: radii.cardSm },
   overlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)', paddingHorizontal: 24 },
   overlayCard: { alignSelf: 'stretch', borderRadius: radii.card, padding: 22, alignItems: 'center' },
-  countdown: { fontFamily: fonts.heavy, fontSize: 112, color: palette.white, fontVariant: ['tabular-nums'] },
-  startCard: { alignSelf: 'stretch', borderWidth: 2, borderRadius: radii.card, padding: 24, alignItems: 'center', shadowOpacity: 1, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
+  countdown: { ...fonts.heavy, fontSize: 112, color: palette.white, fontVariant: ['tabular-nums'] },
   notice: { alignSelf: 'stretch', borderRadius: radii.tile, padding: 12, marginTop: 16 },
   iconTile: { width: 36, height: 36, borderRadius: radii.tile, alignItems: 'center', justifyContent: 'center' },
+  iosFacts: { borderRadius: radii.card, padding: 16, marginTop: 24 },
+  mdFacts: { flexDirection: 'row', gap: 16, borderRadius: mdShape.card, padding: 16, minHeight: 124, marginTop: 40 },
+  mdSheetBar: { flexDirection: 'row', alignItems: 'center', height: mdShape.appBar, paddingHorizontal: 8 },
 });

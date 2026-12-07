@@ -104,7 +104,7 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
     <Screen>
       <View style={styles.header}>
         <HeaderAction icon="back" label="Back to script" color={theme.muted} onPress={exit} />
-        <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.text }}>Review take</Text>
+        <Text style={{ ...fonts.bold, fontSize: 16, color: theme.text }}>Review take</Text>
         <View style={{ width: 60 }} />
       </View>
 
@@ -124,7 +124,7 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
       </View>
 
       {/* Save state first, stated plainly — as on the web. */}
-      <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: saved ? theme.success : theme.muted, textAlign: 'center', marginTop: 14 }}>
+      <Text style={{ ...fonts.semibold, fontSize: 12.5, color: saved ? theme.success : theme.muted, textAlign: 'center', marginTop: 14 }}>
         {saved
           ? `✓ Saved to your account${kept ? ', and kept on this phone' : ''} — available next time, on any device.`
           : saving
@@ -143,7 +143,7 @@ export default function TakeReviewScreen({ navigation, route }: Props) {
       {saving ? (
         <View style={{ paddingVertical: 16, marginBottom: 8, alignItems: 'center' }}>
           <ActivityIndicator color={theme.accent} />
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted, marginTop: 8 }}>
+          <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.muted, marginTop: 8 }}>
             Saving…
           </Text>
         </View>
@@ -165,7 +165,7 @@ const styles = StyleSheet.create({
   },
   playBtn: { width: 60, height: 60, borderRadius: 30, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
   duration: {
-    position: 'absolute', bottom: 12, right: 14, fontFamily: fonts.semibold, fontSize: 13,
+    position: 'absolute', bottom: 12, right: 14, ...fonts.semibold, fontSize: 13,
     color: 'rgba(255,255,255,0.9)', backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 9, paddingVertical: 3,
     borderRadius: radii.sm,
   },

@@ -71,14 +71,15 @@ export default function BillingScreen({ navigation }: Props) {
 
   return (
     <Screen padded={false}>
+      {/* The header stays put while the page scrolls. */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 24, paddingTop: 8, paddingBottom: 8 }}>
+        <BackButton onPress={() => navigation.goBack()} />
+        <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">Billing</Text>
+      </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 8, paddingBottom: 40, gap: 16 }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <BackButton onPress={() => navigation.goBack()} />
-          <Text style={[styles.h1, { color: theme.text }]}>Billing</Text>
-        </View>
 
         {/* Current plan card — the palette guide's "Gradient Hero Card": one of
             the few surfaces the brand sweep is reserved for, on the 135° angle
@@ -111,13 +112,13 @@ export default function BillingScreen({ navigation }: Props) {
         {usage && remaining !== undefined ? (
           <View style={{ gap: 9 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.text }}>Credits</Text>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>
+              <Text style={{ ...fonts.bold, fontSize: 13, color: theme.text }}>Credits</Text>
+              <Text style={{ ...fonts.regular, fontSize: 12, color: theme.muted }}>
                 {creditsLabel(remaining)} left of {formatCredits(plan)} this month
               </Text>
             </View>
             <ProgressBar progress={usedPct} />
-            <Text style={{ fontFamily: fonts.regular, fontSize: 11.5, lineHeight: 16, color: theme.muted }}>
+            <Text style={{ ...fonts.regular, fontSize: 11.5, lineHeight: 16, color: theme.muted }}>
               Each credit covers one page of script — its voices and its first analysis included.
               {usage.purchasedMilli ? ` Plus ${creditsLabel(usage.purchasedMilli)} purchased.` : ''}
             </Text>
@@ -127,13 +128,13 @@ export default function BillingScreen({ navigation }: Props) {
         {credits?.enabled && credits.balance.milli > 0 ? (
           <View style={{ gap: 4 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.text }}>Extra credits</Text>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>
+              <Text style={{ ...fonts.bold, fontSize: 13, color: theme.text }}>Extra credits</Text>
+              <Text style={{ ...fonts.regular, fontSize: 12, color: theme.muted }}>
                 {(credits.balance.milli / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 })} left
               </Text>
             </View>
             {credits.balance.expiresSoonestAt ? (
-              <Text style={{ fontFamily: fonts.regular, fontSize: 11, color: theme.muted }}>
+              <Text style={{ ...fonts.regular, fontSize: 11, color: theme.muted }}>
                 Next expiry {new Date(credits.balance.expiresSoonestAt).toLocaleDateString()}
               </Text>
             ) : null}
@@ -142,7 +143,7 @@ export default function BillingScreen({ navigation }: Props) {
 
         {canCancel ? (
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={cancel} accessibilityRole="button" style={{ alignItems: 'center', minHeight: 44, justifyContent: 'center' }}>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.muted }}>Cancel subscription</Text>
+            <Text style={{ ...fonts.semibold, fontSize: 12.5, color: theme.muted }}>Cancel subscription</Text>
           </TouchableOpacity>
         ) : null}
       </ScrollView>
@@ -151,7 +152,7 @@ export default function BillingScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.heavy, fontSize: 24, letterSpacing: -0.5 },
+  h1: { ...fonts.heavy, fontSize: 24, letterSpacing: -0.5 },
   hero: {
     borderRadius: radii.card,
     padding: 18,
@@ -163,7 +164,7 @@ const styles = StyleSheet.create({
   },
   // Supporting copy on a gradient surface steps down in opacity rather than to
   // a grey that would fight the sweep (the web's `.grad-surface-sub`).
-  heroEyebrow: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1.4, color: 'rgba(255,255,255,0.85)' },
-  heroPlan: { fontFamily: fonts.heavy, fontSize: 30, letterSpacing: -0.7, color: palette.white, marginTop: 4 },
-  heroMeta: { fontFamily: fonts.regular, fontSize: 12, color: 'rgba(255,255,255,0.9)', marginTop: 16 },
+  heroEyebrow: { ...fonts.bold, fontSize: 11, letterSpacing: 1.4, color: 'rgba(255,255,255,0.85)' },
+  heroPlan: { ...fonts.heavy, fontSize: 30, letterSpacing: -0.7, color: palette.white, marginTop: 4 },
+  heroMeta: { ...fonts.regular, fontSize: 12, color: 'rgba(255,255,255,0.9)', marginTop: 16 },
 });

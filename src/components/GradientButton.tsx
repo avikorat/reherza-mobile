@@ -1,20 +1,19 @@
 import React from 'react';
-import { Text, StyleSheet, TouchableOpacity, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { Text, StyleSheet, TouchableOpacity, Pressable, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import Icon from './Icon';
 import type { IconName } from './icons';
 import { useTheme } from '../ThemeContext';
 import {
-  brandGradient,
-  brandGradientLocations,
-  gradientStart,
-  gradientEnd,
   fonts,
   radii,
   palette,
   PRESS_OPACITY,
   buttonSpacing,
+  material,
+  md,
+  mdShape,
 } from '../theme';
+import { sentenceCase } from '../lib/format';
 
 interface GradientButtonProps {
   label: string;
@@ -27,9 +26,10 @@ interface GradientButtonProps {
   disabled?: boolean;
 }
 
-// The primary action: the brand gradient (#2367EA → #07B3D5), 52 pt tall with
-// 10 pt corners and no shadow (design spec v5). Disabled is a plain grey
-// button, not a faded gradient, so it never reads as tappable.
+// The primary action. iOS (design review v7): deep navy (Primary Dark), 52 pt
+// tall with 13 pt corners and no shadow; on the dark theme it inverts. The
+// label wraps and the button grows rather than shrinking the text. Disabled is
+// a plain grey button, so it never reads as tappable.
 export default function GradientButton({
   label,
   onPress,
@@ -40,21 +40,27 @@ export default function GradientButton({
   disabled,
 }: GradientButtonProps) {
   const { theme } = useTheme();
-  const body = (
-    <>
-      {icon ? <Icon name={icon} size={18} color={disabled ? theme.muted : palette.white} /> : null}
-      <Text
-        style={[styles.label, small && styles.labelSmall, disabled && { color: theme.muted }, textStyle]}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.85}
-        maxFontSizeMultiplier={1.3}
+  // Android (Material 3 review): a filled stadium in Primary Dark with a light
+  // label; the gradient stays a brand accent, never an action. Disabled is
+  // surfaceContainer with a muted label. Text scales, never shrinks to fit.
+  if (material) {
+    const fg = disabled ? theme.muted : theme.bg;
+    return (
+      <Pressable
+        onPress={onPress}
+        disabled={disabled}
+        android_ripple={{ color: 'rgba(255,255,255,0.20)' }}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: Boolean(disabled) }}
+        style={[styles.md, { minHeight: small ? mdShape.buttonSmall : mdShape.buttonHeight, backgroundColor: disabled ? theme.surfaceAlt : theme.text }, style]}
       >
-        {label}
-      </Text>
-    </>
-  );
-  const box = [styles.box, { minHeight: small ? buttonSpacing.minHeight : buttonSpacing.height }];
+        {icon ? <Icon name={icon} size={18} color={fg} /> : null}
+        <Text style={[styles.mdLabel, { color: fg }, textStyle]}>{sentenceCase(label)}</Text>
+      </Pressable>
+    );
+  }
+  const fg = disabled ? theme.muted : theme.bg;
   return (
     <TouchableOpacity activeOpacity={PRESS_OPACITY}
       onPress={onPress}
@@ -62,21 +68,15 @@ export default function GradientButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(disabled) }}
-      style={[styles.wrap, style]}
+      style={[styles.box, { minHeight: small ? buttonSpacing.minHeight : buttonSpacing.height, backgroundColor: disabled ? (theme.key === 'stage' ? theme.surfaceAlt : palette.slate200) : theme.text }, style]}
     >
-      {disabled ? (
-        <View style={[box, { backgroundColor: theme.key === 'stage' ? theme.surfaceAlt : palette.slate200 }]}>{body}</View>
-      ) : (
-        <LinearGradient colors={brandGradient} locations={brandGradientLocations} start={gradientStart} end={gradientEnd} style={box}>
-          {body}
-        </LinearGradient>
-      )}
+      {icon ? <Icon name={icon} size={18} color={fg} /> : null}
+      <Text style={[styles.label, small && styles.labelSmall, { color: fg }, textStyle]}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { borderRadius: radii.button },
   box: {
     borderRadius: radii.button,
     flexDirection: 'row',
@@ -84,7 +84,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingHorizontal: buttonSpacing.padX,
+    paddingVertical: 8,
   },
-  label: { color: palette.white, fontFamily: fonts.semibold, fontSize: 17 },
+  label: { ...fonts.semibold, fontSize: 17, textAlign: 'center' },
   labelSmall: { fontSize: 15 },
+  md: { borderRadius: mdShape.stadium, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 24 },
+  mdLabel: { ...md.label, fontSize: 15 },
 });

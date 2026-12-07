@@ -22,10 +22,10 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Reherza listens while a scene is running so it can follow your lines word by word, tell when your line ends, and score your delivery. Only your own lines are recorded.",
-        "NSCameraUsageDescription": "Reherza records your self-tapes with the camera in the Studio. Recording starts only when you tap the red button.",
-        "NSPhotoLibraryUsageDescription": "Reherza uses Photos only when you choose to save a self-tape there. It never reads your photo library.",
-        "NSPhotoLibraryAddUsageDescription": "Reherza saves a self-tape to your Photos only when you choose Save Video."
+        "NSMicrophoneUsageDescription": "Reherza listens to your lines as you rehearse and record self-tapes.",
+        "NSCameraUsageDescription": "Reherza uses the camera to record your self-tapes.",
+        "NSPhotoLibraryUsageDescription": "Reherza saves self-tapes to Photos only when you ask.",
+        "NSPhotoLibraryAddUsageDescription": "Reherza saves self-tapes to Photos only when you ask."
       }
     },
     "android": {
@@ -49,7 +49,7 @@
     },
     "owner": "avikorats-team",
     "plugins": [
-      "expo-secure-store",
+      ["expo-secure-store", { "faceIDPermission": false }],
       "expo-font",
       "expo-sharing",
       "expo-splash-screen",
@@ -60,14 +60,14 @@
         "expo-audio",
         {
           "enableBackgroundPlayback": false,
-          "microphonePermission": "Reherza listens while a scene is running so it can follow your lines word by word, tell when your line ends, and score your delivery. Only your own lines are recorded."
+          "microphonePermission": "Reherza listens to your lines as you rehearse and record self-tapes."
         }
       ],
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Reherza listens while a scene is running so it can follow your lines word by word, tell when your line ends, and score your delivery. Only your own lines are recorded.",
-          "speechRecognitionPermission": "Reherza follows your lines word by word so the scene moves on as soon as you finish speaking. Speech is recognised only while a scene is running.",
+          "microphonePermission": "Reherza listens to your lines as you rehearse and record self-tapes.",
+          "speechRecognitionPermission": "Reherza follows your lines word by word as you speak.",
           "androidSpeechServicePackages": [
             "com.google.android.as",
             "com.google.android.tts",
@@ -78,14 +78,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Reherza records your self-tapes with the camera in the Studio. Recording starts only when you tap the red button.",
-          "microphonePermission": "Reherza listens while a scene is running so it can follow your lines word by word, tell when your line ends, and score your delivery. Only your own lines are recorded."
+          "cameraPermission": "Reherza uses the camera to record your self-tapes.",
+          "microphonePermission": "Reherza listens to your lines as you rehearse and record self-tapes."
         }
       ],
       [
         "react-native-audio-api",
         {
-          "iosMicrophonePermission": "Reherza listens while a scene is running so it can follow your lines word by word, tell when your line ends, and score your delivery. Only your own lines are recorded.",
+          "iosMicrophonePermission": "Reherza listens to your lines as you rehearse and record self-tapes.",
           "iosBackgroundMode": false,
           "androidForegroundService": false,
           "androidPermissions": []

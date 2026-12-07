@@ -130,7 +130,7 @@ export default function FeedbackScreen({ navigation, route }: Props) {
         ) : null}
         <View>
           <Text style={[styles.h1, { color: theme.text }]}>{!ready ? 'Feedback' : section ? section.label : 'A couple of final thoughts'}</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
+          <Text style={{ ...fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
             {!ready ? 'Loading your survey…' : section ? 'Rate what you experienced. A quick follow-up appears once you do.' : 'Optional — but the most useful part. Then send it our way.'}
           </Text>
         </View>
@@ -157,7 +157,7 @@ export default function FeedbackScreen({ navigation, route }: Props) {
                   accessibilityRole="button"
                   style={{ marginLeft: 8, minHeight: 40, justifyContent: 'center' }}
                 >
-                  <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: theme.muted }}>Clear rating</Text>
+                  <Text style={{ ...fonts.medium, fontSize: 12, color: theme.muted }}>Clear rating</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -166,20 +166,20 @@ export default function FeedbackScreen({ navigation, route }: Props) {
               <View style={{ gap: 14, borderTopWidth: 1, borderTopColor: theme.divider, paddingTop: 14 }}>
                 {(['q1', 'q2'] as const).map((q) => (
                   <View key={q} style={{ gap: 8 }}>
-                    <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.muted }}>{section[q]}</Text>
+                    <Text style={{ ...fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.muted }}>{section[q]}</Text>
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       {(['yes', 'no'] as const).map((v) => {
                         const on = form.followups?.[section.key]?.[q] === v;
                         return (
                           <TouchableOpacity activeOpacity={PRESS_OPACITY} key={v} onPress={() => setFollowup(section.key, { [q]: on ? undefined : v })} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.chip, { backgroundColor: on ? theme.accent : theme.surface, borderColor: on ? theme.accent : theme.border }]}>
-                            <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: on ? palette.white : theme.text }}>{v === 'yes' ? 'Yes' : 'No'}</Text>
+                            <Text style={{ ...fonts.semibold, fontSize: 13, color: on ? theme.onAccent : theme.text }}>{v === 'yes' ? 'Yes' : 'No'}</Text>
                           </TouchableOpacity>
                         );
                       })}
                     </View>
                   </View>
                 ))}
-                <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.muted }}>{section.comment}</Text>
+                <Text style={{ ...fonts.regular, fontSize: 13.5, lineHeight: 19, color: theme.muted }}>{section.comment}</Text>
                 {box(form.followups?.[section.key]?.comment, (v) => setFollowup(section.key, { comment: v }), 'Optional', section.comment, 2)}
               </View>
             ) : null}
@@ -196,7 +196,7 @@ export default function FeedbackScreen({ navigation, route }: Props) {
                 const on = form.useAgain === o.id;
                 return (
                   <TouchableOpacity activeOpacity={PRESS_OPACITY} key={o.id} onPress={() => setForm((f) => ({ ...f, useAgain: on ? undefined : o.id }))} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.chip, { backgroundColor: on ? theme.accent : theme.surface, borderColor: on ? theme.accent : theme.border }]}>
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: on ? palette.white : theme.muted }}>{o.label}</Text>
+                    <Text style={{ ...fonts.semibold, fontSize: 12.5, color: on ? theme.onAccent : theme.muted }}>{o.label}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -207,7 +207,7 @@ export default function FeedbackScreen({ navigation, route }: Props) {
         {ready ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 }}>
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={close} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 }}>
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: theme.muted }}>{source === 'prompt' ? 'Not now' : 'Cancel'}</Text>
+              <Text style={{ ...fonts.semibold, fontSize: 13.5, color: theme.muted }}>{source === 'prompt' ? 'Not now' : 'Cancel'}</Text>
             </TouchableOpacity>
             <View style={{ flex: 1 }} />
             {step > startStep ? <OutlineButton small label="Back" onPress={() => go(step - 1)} /> : null}
@@ -224,10 +224,10 @@ export default function FeedbackScreen({ navigation, route }: Props) {
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.heavy, fontSize: 23, letterSpacing: -0.4 },
-  meta: { fontFamily: fonts.semibold, fontSize: 11.5 },
-  label: { fontFamily: fonts.semibold, fontSize: 14, lineHeight: 20 },
+  h1: { ...fonts.heavy, fontSize: 23, letterSpacing: -0.4 },
+  meta: { ...fonts.semibold, fontSize: 11.5 },
+  label: { ...fonts.semibold, fontSize: 14, lineHeight: 20 },
   star: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   chip: { ...controlChip, borderWidth: 1 },
-  box: { borderWidth: 1, borderRadius: radii.field, padding: 12, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
+  box: { borderWidth: 1, borderRadius: radii.field, padding: 12, ...fonts.regular, fontSize: 14, lineHeight: 20 },
 });

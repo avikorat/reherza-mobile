@@ -63,5 +63,5 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     alignSelf: 'flex-start',
   },
-  label: { fontFamily: fonts.semibold, fontSize: 11, letterSpacing: 0.2 },
+  label: { ...fonts.semibold, fontSize: 11, letterSpacing: 0.2 },
 });

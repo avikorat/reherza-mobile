@@ -18,13 +18,13 @@ import { levelWindow } from '../lib/pcm';
 import { pickLocalEngine, releaseLocalStt, startLocalSession, type LocalPlan, type LocalSpeechSession } from '../lib/localStt';
 import { buildPrepLines, estimateDuration, expectedMs, followProgress, hasBeat, LineTurn, newLevelGate, STUDIO_PATIENT_MS } from '../lib/rehearsal';
 import { diag, newRunId } from '../lib/diag';
-import { ensureSpeechPermission, startSpeechSession, type SpeechSession } from '../lib/speech';
+import { ensureSpeechPermission, speechAllowedNow, startSpeechSession, type SpeechSession } from '../lib/speech';
 import { createSpokenStore } from '../components/SpokenLine';
 import Teleprompter from '../components/Teleprompter';
 import DiagSheet from '../components/DiagSheet';
 import { initialTake, reduceTake, takeControls, type Take, type TakeEvent } from '../lib/takeMachine';
 import { PROMPTER_DEFAULTS, parsePrompter, type PrompterSettings } from '../lib/teleprompter';
-import { explainPermission, openSettingsForPermission } from '../lib/permissions';
+import { openSettingsForPermission, useOnForeground } from '../lib/permissions';
 import { useReduceMotion } from '../lib/motion';
 import { fonts, radii, palette, stageSurfaces, RED_DOT, PRESS_OPACITY, controlChip } from '../theme';
 import type { PlayableLine, Project, RootStackParamList } from '../types';
@@ -60,8 +60,8 @@ export default function StudioScreen({ navigation, route }: Props) {
   const toast = useToast();
   useKeepAwake();
   const cameraRef = useRef<CameraView | null>(null);
-  const [camPerm, requestCamPerm] = useCameraPermissions();
-  const [micPerm, requestMicPerm] = useMicrophonePermissions();
+  const [camPerm, requestCamPerm, getCamPerm] = useCameraPermissions();
+  const [micPerm, requestMicPerm, getMicPerm] = useMicrophonePermissions();
   const [facing, setFacing] = useState<CameraType>('front');
   const [cameraReady, setCameraReady] = useState(false);
   // The camera view is remounted (new key) when it fails to start; after two
@@ -205,6 +205,9 @@ export default function StudioScreen({ navigation, route }: Props) {
         for (const s of aiSteps) { const saved = store.get(idOf(s)); if (saved) clips.current.set(s, saved); }
         const missing = aiSteps.filter((s) => !clips.current.has(s));
         let offline = await isOffline();
+        // Lines the server refused for credits (402) beyond the withheld edits.
+        const refused: ApiError[] = [];
+        let withheld = 0;
         if (missing.length && !offline) {
           const run = runId.current;
           setPrep({ done: 0, total: missing.length });
@@ -213,6 +216,7 @@ export default function StudioScreen({ navigation, route }: Props) {
               if (alive.current && total) setPrep({ done: Math.min(missing.length, Math.round((ready / total) * missing.length)), total: missing.length });
             });
             diag('tts.prepare.ready', { run, total: r.total, generated: r.generated, cached: r.cached, withheld: r.withheld });
+            withheld = r.withheld ?? 0;
             if (r.withheld) {
               const n = r.withheld;
               toast({ title: "Some lines won't be voiced", description: `${n} edited ${n === 1 ? 'line' : 'lines'} can't get a new voice while you're out of credits. ${n === 1 ? 'It' : 'They'}'ll play as a silent read.` });
@@ -222,7 +226,9 @@ export default function StudioScreen({ navigation, route }: Props) {
             const body = e instanceof ApiError ? (e.body as { code?: string; error?: string } | null) : null;
             diag('tts.prepare.failed', { run, status: e instanceof ApiError ? e.status : 0, code: body?.code });
             // The server can't be reached: record on what's saved on the phone.
-            if (e instanceof ApiError && e.status === 0) offline = true;
+            // Only when the phone really is offline; a dropped request on a
+            // connected phone would otherwise record against a silent partner.
+            if (e instanceof ApiError && e.status === 0 && (await isOffline())) offline = true;
             else {
               const credits = (e instanceof ApiError && e.status === 402) || body?.code === 'insufficient_voice_allowance';
               leave(
@@ -262,6 +268,8 @@ export default function StudioScreen({ navigation, route }: Props) {
               } catch (e) {
                 if (e instanceof ApiError && e.status === 402) {
                   // Over the limit for this line: a silent read, as on the web.
+                  refused.push(e);
+                  diag('tts.fetch.refused', { run, line: s, code: (e.body as { code?: string } | null)?.code ?? '' });
                   clips.current.set(s, `mock:${estimateDuration(ls[s].text)}`);
                 } else {
                   const status = e instanceof ApiError ? e.status : 0;
@@ -278,15 +286,24 @@ export default function StudioScreen({ navigation, route }: Props) {
           await Promise.all(Array.from({ length: Math.min(3, missing.length) }, worker));
           if (!alive.current) return;
           const f = failure as { line: number; status: number; message: string } | null;
-          if (f?.status === 0) offline = true;
+          if (f?.status === 0 && (await isOffline())) offline = true;
           else if (f) {
             leave('Your self-tape couldn’t start', `Your scene partner’s line ${f.line + 1} couldn’t be generated (${f.message}${f.status ? `, ${f.status}` : ''}). Your self-tape didn’t start. Nothing was recorded.`);
             return;
           }
+          // Never record against a silent partner without saying why.
+          if (refused.length > withheld) {
+            const message = refused[0].message || 'You’re out of credits, so your scene partner’s lines can’t be voiced.';
+            if (refused.length >= missing.length) {
+              leave('Not enough AI voice credits', `${message}\n\nYour self-tape didn’t start. Nothing was recorded.`);
+              return;
+            }
+            toast({ title: 'AI voice paused', description: `${refused.length} partner ${refused.length === 1 ? 'line' : 'lines'} will play as a silent read. ${message}`, variant: 'destructive' });
+          }
         }
         // Mock audio plays nothing (the web says so too): tell the actor up
         // front instead of leaving the partner silently mute.
-        const mocks = [...clips.current.values()].filter((c) => c.startsWith('mock:')).length;
+        const mocks = [...clips.current.values()].filter((c) => c.startsWith('mock:')).length - refused.length;
         // Offline, a line never saved on the phone is a silent read.
         const unsaved = offline ? aiSteps.filter((s) => !clips.current.has(s)) : [];
         for (const s of unsaved) clips.current.set(s, `mock:${estimateDuration(ls[s].text)}`);
@@ -324,12 +341,11 @@ export default function StudioScreen({ navigation, route }: Props) {
     };
   }, [projectId]);
 
-  // ── 2. Camera + mic, staged like the rest of the app ──
+  // ── 2. Camera + mic: the system prompts, or Settings once refused ──
   const askedRef = useRef(false);
   const askForAccess = async () => {
     const blocked = (camPerm && !camPerm.granted && !camPerm.canAskAgain) || (micPerm && !micPerm.granted && !micPerm.canAskAgain);
     if (blocked) { await openSettingsForPermission('camera'); return; }
-    if (!(await explainPermission('camera'))) return;
     if (!camPerm?.granted) await requestCamPerm();
     if (!micPerm?.granted) await requestMicPerm();
   };
@@ -466,6 +482,13 @@ export default function StudioScreen({ navigation, route }: Props) {
   const endListen = useRef<() => Promise<unknown>>(() => Promise.resolve());
   // Word-by-word recognition, settled before the take rolls (Android 13+, iOS).
   const speechOk = useRef(false);
+  // Back from Settings: camera, mic and speech as they are now, so a
+  // permission just turned on works without leaving the Studio.
+  useOnForeground(() => {
+    void getCamPerm();
+    void getMicPerm();
+    if (!speechOk.current) void speechAllowedNow().then((ok) => { if (ok) speechOk.current = true; });
+  });
   // One recognizer for the whole take (as the web's self-tape): no warm-up at
   // the top of each line, nothing for the partner to wait on between lines.
   const speechSession = useRef<SpeechSession | null>(null);
@@ -808,12 +831,12 @@ export default function StudioScreen({ navigation, route }: Props) {
           <Text style={styles.permTitle}>Enable your camera & mic to record a self-tape.</Text>
           <Text style={styles.permText}>Record yourself on camera while your AI scene partner reads the other roles live.</Text>
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void askForAccess()} style={styles.primary} accessibilityRole="button">
-            <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: palette.white }}>
+            <Text style={{ ...fonts.bold, fontSize: 14, color: palette.white }}>
               {(camPerm && !camPerm.canAskAgain) || (micPerm && !micPerm.canAskAgain) ? 'Open Settings' : 'Enable Camera & Mic'}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.goBack()} style={{ minHeight: 44, justifyContent: 'center' }} accessibilityRole="button">
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: stageSurfaces.onDarkSubtle }}>Back to the script</Text>
+            <Text style={{ ...fonts.semibold, fontSize: 13, color: stageSurfaces.onDarkSubtle }}>Back to the script</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -886,7 +909,7 @@ export default function StudioScreen({ navigation, route }: Props) {
               <Pressable onLongPress={() => setDiagOpen(true)} delayLongPress={800} style={[styles.mark, { backgroundColor: status.bg }]} accessibilityLiveRegion="polite">
                 <Text style={styles.markText}>
                   {status.label}
-                  {lines.length ? <Text style={{ opacity: 0.7, fontFamily: fonts.regular }}>  ·  {Math.min(line + 1, lines.length)}/{lines.length}</Text> : null}
+                  {lines.length ? <Text style={{ opacity: 0.7, ...fonts.regular }}>  ·  {Math.min(line + 1, lines.length)}/{lines.length}</Text> : null}
                 </Text>
               </Pressable>
             ) : null}
@@ -1007,7 +1030,7 @@ function RecTimer({ getMs, paused }: { getMs: () => number; paused: boolean }) {
   }, [paused]);
   return (
     <Text style={styles.markText} accessibilityLabel={`Recording, ${fmt(ms)}${paused ? ', paused' : ''}`}>
-      REC <Text style={{ fontFamily: fonts.regular }}>{fmt(ms)}</Text>{paused ? '  ❚❚' : ''}
+      REC <Text style={{ ...fonts.regular }}>{fmt(ms)}</Text>{paused ? '  ❚❚' : ''}
     </Text>
   );
 }
@@ -1079,12 +1102,12 @@ function Pulse() {
 function Aid({ label, help, options, value, onPick }: { label: string; help: string; options: Array<[string, string]>; value: string; onPick: (v: string) => void }) {
   return (
     <View>
-      <Text style={{ fontFamily: fonts.bold, fontSize: 13.5, color: palette.white }}>{label}</Text>
+      <Text style={{ ...fonts.bold, fontSize: 13.5, color: palette.white }}>{label}</Text>
       <Text style={styles.aidsHelp}>{help}</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
         {options.map(([v, l]) => (
           <TouchableOpacity activeOpacity={PRESS_OPACITY} key={v} onPress={() => onPick(v)} accessibilityRole="button" accessibilityState={{ selected: v === value }} style={[styles.aidOpt, v === value && { backgroundColor: palette.blue, borderColor: palette.blue }]}>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: palette.white }}>{l}</Text>
+            <Text style={{ ...fonts.semibold, fontSize: 12.5, color: palette.white }}>{l}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -1098,30 +1121,30 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, gap: 12 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, marginTop: 8 },
   chip: { ...controlChip, backgroundColor: 'rgba(0,0,0,0.45)' },
-  chipText: { fontFamily: fonts.semibold, fontSize: 13, color: palette.white },
+  chipText: { ...fonts.semibold, fontSize: 13, color: palette.white },
   markRow: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginTop: 10, marginBottom: 8, paddingHorizontal: 16 },
   mark: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: radii.pill, paddingHorizontal: 12, paddingVertical: 5 },
-  markText: { fontFamily: fonts.semibold, fontSize: 12.5, color: palette.white },
-  floatingMark: { position: 'absolute', fontFamily: fonts.bold, color: 'rgba(255,255,255,0.55)', textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 0 } },
+  markText: { ...fonts.semibold, fontSize: 12.5, color: palette.white },
+  floatingMark: { position: 'absolute', ...fonts.bold, color: 'rgba(255,255,255,0.55)', textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 0 } },
   markDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: palette.white },
-  stageTitle: { fontFamily: fonts.heavy, fontSize: 20, color: palette.white, textAlign: 'center' },
-  stageBody: { fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, color: stageSurfaces.onDarkMuted, textAlign: 'center' },
-  countLabel: { fontFamily: fonts.semibold, fontSize: 13, letterSpacing: 0.5, color: 'rgba(255,255,255,0.8)', textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 4 },
-  count: { fontFamily: fonts.heavy, fontSize: 88, color: 'rgba(255,255,255,0.92)', letterSpacing: -3, textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 8 },
+  stageTitle: { ...fonts.heavy, fontSize: 20, color: palette.white, textAlign: 'center' },
+  stageBody: { ...fonts.regular, fontSize: 13.5, lineHeight: 20, color: stageSurfaces.onDarkMuted, textAlign: 'center' },
+  countLabel: { ...fonts.semibold, fontSize: 13, letterSpacing: 0.5, color: 'rgba(255,255,255,0.8)', textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 4 },
+  count: { ...fonts.heavy, fontSize: 88, color: 'rgba(255,255,255,0.92)', letterSpacing: -3, textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 8 },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 9, paddingTop: 10, paddingBottom: 12 },
   // Flexible up to 72 pt, so five controls fit a 320 dp phone without clipping.
   ctl: { flex: 1, maxWidth: 72, marginHorizontal: 3, minHeight: 56, borderRadius: radii.card, alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.45)' },
   ctlPrimary: { backgroundColor: palette.blue },
-  ctlText: { fontFamily: fonts.semibold, fontSize: 11, color: palette.white },
+  ctlText: { ...fonts.semibold, fontSize: 11, color: palette.white },
   disabled: { opacity: 0.35 },
   primary: { minHeight: 48, paddingHorizontal: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.blue, borderRadius: radii.pill },
-  primaryText: { fontFamily: fonts.bold, fontSize: 15, color: palette.white },
+  primaryText: { ...fonts.bold, fontSize: 15, color: palette.white },
   recOuter: { width: 68, height: 68, marginHorizontal: 6, borderRadius: 34, borderWidth: 4, borderColor: palette.white, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.25)' },
   recInner: { width: 26, height: 26, borderRadius: 6, backgroundColor: RED_DOT },
-  permTitle: { fontFamily: fonts.heavy, fontSize: 20, color: palette.white, textAlign: 'center' },
-  permText: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: stageSurfaces.onDarkMuted, textAlign: 'center' },
+  permTitle: { ...fonts.heavy, fontSize: 20, color: palette.white, textAlign: 'center' },
+  permText: { ...fonts.regular, fontSize: 14, lineHeight: 21, color: stageSurfaces.onDarkMuted, textAlign: 'center' },
   aids: { backgroundColor: stageSurfaces.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '80%' },
-  aidsTitle: { fontFamily: fonts.heavy, fontSize: 18, color: palette.white },
-  aidsHelp: { fontFamily: fonts.regular, fontSize: 12.5, lineHeight: 18, color: stageSurfaces.onDarkMuted, marginTop: 3 },
+  aidsTitle: { ...fonts.heavy, fontSize: 18, color: palette.white },
+  aidsHelp: { ...fonts.regular, fontSize: 12.5, lineHeight: 18, color: stageSurfaces.onDarkMuted, marginTop: 3 },
   aidOpt: { ...controlChip, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
 });

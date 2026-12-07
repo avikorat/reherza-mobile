@@ -6,7 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import GradientButton from './GradientButton';
 import { Logo } from './Bits';
 import { useTheme } from '../ThemeContext';
-import { fonts, radii, PRESS_OPACITY } from '../theme';
+import { fonts, radii, PRESS_OPACITY, material } from '../theme';
 
 // The web's first-run tutorial (components/Onboarding.tsx), same five steps and
 // copy. ponytail: platform icons stand in for the web's hand-drawn step art.
@@ -54,16 +54,17 @@ export default function Onboarding({ open, onClose }: { open: boolean; onClose: 
       <View style={styles.backdrop}>
         <View {...swipe.panHandlers} accessibilityViewIsModal accessibilityLabel="Reherza tutorial" style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => { onClose(); setIndex(0); }} style={styles.skip} accessibilityRole="button">
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.muted }}>Skip</Text>
+            <Text style={{ ...fonts.semibold, fontSize: 12.5, color: theme.muted }}>Skip</Text>
           </TouchableOpacity>
-          <View style={{ alignItems: 'center', paddingTop: 26 }}><Logo height={32} /></View>
+          {/* The logo is on the sign-in screens only (iOS v7, Android review). */}
+          <View style={{ height: 26 }} />
           <View style={[styles.art, { backgroundColor: theme.accentBg, borderColor: theme.accentRing }]}>
             <Icon name={step.icon} size={44} color={theme.accent} />
           </View>
           <View style={{ paddingHorizontal: 28, paddingTop: 22, alignItems: 'center' }}>
-            <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 1.6, color: theme.accent, marginBottom: 6 }}>STEP {index + 1}</Text>
-            <Text style={{ fontFamily: fonts.heavy, fontSize: 23, color: theme.text, textAlign: 'center', marginBottom: 6 }}>{step.title}</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 21, color: theme.muted, textAlign: 'center', minHeight: 42 }}>{step.blurb}</Text>
+            <Text style={{ ...fonts.bold, fontSize: 11, letterSpacing: 1.6, color: theme.accent, marginBottom: 6 }}>STEP {index + 1}</Text>
+            <Text style={{ ...fonts.heavy, fontSize: 23, color: theme.text, textAlign: 'center', marginBottom: 6 }}>{step.title}</Text>
+            <Text style={{ ...fonts.regular, fontSize: 14, lineHeight: 21, color: theme.muted, textAlign: 'center', minHeight: 42 }}>{step.blurb}</Text>
           </View>
           <View style={styles.dots}>
             {STEPS.map((s, i) => (
@@ -74,7 +75,7 @@ export default function Onboarding({ open, onClose }: { open: boolean; onClose: 
           </View>
           <View style={styles.controls}>
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={prev} disabled={index === 0} style={{ opacity: index === 0 ? 0 : 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }} accessibilityRole="button">
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: theme.muted }}>← Previous</Text>
+              <Text style={{ ...fonts.semibold, fontSize: 14, color: theme.muted }}>← Previous</Text>
             </TouchableOpacity>
             <GradientButton label={isLast ? 'Get Started' : 'Next'} onPress={next} style={{ minWidth: 130 }} />
           </View>

@@ -116,6 +116,17 @@ export async function ensureSpeechPermission(): Promise<boolean> {
   }
 }
 
+/** Speech access as it stands, without asking: for a screen coming back from
+ *  Settings. Granted, it settles the engine as ensureSpeechPermission does. */
+export async function speechAllowedNow(): Promise<boolean> {
+  if (!speechSupported()) return false;
+  try {
+    return (await ExpoSpeechRecognitionModule.getPermissionsAsync()).granted && (await ensureSpeechPermission());
+  } catch {
+    return false;
+  }
+}
+
 // Endings worth retrying: on Android every error (a quiet stretch included)
 // tears the session down, but the actor may only be taking a beat.
 const FATAL = new Set(['not-allowed', 'service-not-allowed', 'language-not-supported', 'audio-capture', 'network']);

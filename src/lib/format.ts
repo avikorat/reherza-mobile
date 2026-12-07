@@ -34,6 +34,12 @@ type LineLike = { speaker?: string | null; text?: string | null; type?: string |
 export const isSpokenDialogue = (l: LineLike | null | undefined): boolean =>
   !!l && (l.type ?? 'dialogue') === 'dialogue' && l.spoken !== false && !!l.speaker?.trim() && !!l.text?.trim();
 
+/** The spoken lines, each numbered by its place in the whole script
+ *  (`lineIndex`): the number the server checks a line's transcript and
+ *  analysis against, so it must survive skipping directions and empty lines. */
+export const spokenDialogue = <T extends LineLike>(lines: readonly T[] | null | undefined): (T & { lineIndex: number })[] =>
+  (lines ?? []).map((l, i) => ({ ...l, lineIndex: i })).filter(isSpokenDialogue);
+
 export const spokenDialogueCount = (lines: readonly LineLike[] | null | undefined): number =>
   (lines ?? []).filter(isSpokenDialogue).length;
 
@@ -82,3 +88,17 @@ export function toE164(raw: string): string | null {
   const e164 = t.startsWith('+') || digits.length !== 10 ? `+${digits}` : `+1${digits}`;
   return /^\+[1-9]\d{7,14}$/.test(e164) ? e164 : null;
 }
+
+// Names and acronyms that keep their capitals in sentence case.
+const KEEP_CASE = new Set(['Reherza', 'Google', 'Apple', 'Android', 'Studio']);
+
+/** "Start Rehearsal" → "Start rehearsal", "Record Self-Tape" → "Record
+ *  self-tape": Material's sentence-case labels. Acronyms (AI, PDF) and names
+ *  (Reherza, Google) keep their capitals. Pure, for button and bar labels. */
+export const sentenceCase = (s: string): string =>
+  s.split(' ').map((w, i) => {
+    const bare = w.replace(/[^\p{L}-]/gu, '');
+    if (/^\p{Lu}{2,}$/u.test(bare) || KEEP_CASE.has(bare)) return w;
+    const parts = w.split('-');
+    return parts.map((p, j) => (i === 0 && j === 0 ? p : /^\p{Lu}\p{Ll}/u.test(p) ? p[0].toLowerCase() + p.slice(1) : p)).join('-');
+  }).join(' ');

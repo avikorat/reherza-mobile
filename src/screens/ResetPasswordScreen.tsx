@@ -90,13 +90,16 @@ export default function ResetPasswordScreen({ navigation, route }: Props) {
 
   return (
     <Screen keyboardAvoiding>
+      {/* The back button stays put while the form scrolls. */}
+      <View style={{ paddingTop: 8 }}>
+        <BackButton onPress={() => navigation.goBack()} />
+      </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingTop: 8, paddingBottom: 24 }}
+        contentContainerStyle={{ paddingBottom: 24 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        <BackButton onPress={() => navigation.goBack()} />
 
         <Text style={[styles.h1, { color: theme.text }]}>{step === 'request' ? 'Reset password' : 'Set new password'}</Text>
         <Text style={[styles.sub, { color: theme.muted }]}>
@@ -184,14 +187,14 @@ export default function ResetPasswordScreen({ navigation, route }: Props) {
               onPress={() => void requestCode()}
               style={{ alignSelf: 'center', marginTop: 16 }}
             >
-              <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.accent }}>
+              <Text style={{ ...fonts.semibold, fontSize: 13, color: theme.accent }}>
                 Send a new code
               </Text>
             </TouchableOpacity>
           </>
         )}
         <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('SignIn')} accessibilityRole="link" style={{ alignSelf: 'center', marginTop: 22, minHeight: 44, justifyContent: 'center' }}>
-          <Text style={{ fontFamily: fonts.medium, fontSize: 13.5, color: theme.muted }}>Back to sign in</Text>
+          <Text style={{ ...fonts.medium, fontSize: 13.5, color: theme.muted }}>Back to sign in</Text>
         </TouchableOpacity>
       </ScrollView>
     </Screen>
@@ -199,10 +202,10 @@ export default function ResetPasswordScreen({ navigation, route }: Props) {
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.heavy, fontSize: 30, letterSpacing: -0.7, lineHeight: 34, marginTop: 32, marginBottom: 8 },
-  sub: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 22, marginBottom: 30 },
+  h1: { ...fonts.heavy, fontSize: 30, letterSpacing: -0.7, lineHeight: 34, marginTop: 32, marginBottom: 8 },
+  sub: { ...fonts.regular, fontSize: 15, lineHeight: 22, marginBottom: 30 },
   meter: { flexDirection: 'row', gap: 8, marginBottom: 26 },
-  error: { fontFamily: fonts.semibold, fontSize: 13, textAlign: 'center', marginBottom: 12 },
-  notice: { fontFamily: fonts.semibold, fontSize: 13, textAlign: 'center', marginBottom: 18 },
+  error: { ...fonts.semibold, fontSize: 13, textAlign: 'center', marginBottom: 12 },
+  notice: { ...fonts.semibold, fontSize: 13, textAlign: 'center', marginBottom: 18 },
   busy: { paddingVertical: 16, alignItems: 'center' },
 });

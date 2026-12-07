@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, RefreshControl } from 'react-native';
 import { useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
 import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -10,11 +10,11 @@ import { useTheme } from '../ThemeContext';
 import { History } from '../api';
 import SegmentedControl from '../components/SegmentedControl';
 import Icon from '../components/Icon';
-import { SearchField } from '../components/Bits';
+import { ListRow, RIPPLE, SearchField, SectionTitle } from '../components/Bits';
 import { formatScriptTitle } from '../lib/format';
 import { useOffline } from '../lib/offline';
 import { listRecordings } from '../lib/recordings';
-import { fonts, PRESS_OPACITY } from '../theme';
+import { fonts, PRESS_OPACITY, material, md, mdShape, typo } from '../theme';
 import type { HistoryResponse, RootStackParamList, TabParamList } from '../types';
 
 type Props = CompositeScreenProps<
@@ -38,7 +38,7 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
   { value: 'selftapes', label: 'Self-tapes' },
 ];
 
-// Every script the user has recorded against (design spec v5, screen 06).
+// Every script the user has recorded against (Android: Material review; iOS: design review v7, screen 06).
 export default function HistoryScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const tabBarHeight = useBottomTabBarHeight();
@@ -69,34 +69,36 @@ export default function HistoryScreen({ navigation }: Props) {
 
   return (
     <Screen padded={false} edges={SCREEN_EDGES_TABS}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: tabBarHeight + 24, gap: 16 }}
-        refreshControl={<RefreshControl refreshing={refreshing} tintColor={theme.accent} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
-      >
-        <View>
-          <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">History</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.muted, marginTop: 2, fontVariant: ['tabular-nums'] }}>
+      {/* The title and search stay put while the list scrolls. */}
+      <View style={styles.fixedHead}>
+        <View style={material && { paddingTop: 14 }}>
+          <Text style={[typo.largeTitle, { color: theme.text }]} accessibilityRole="header">History</Text>
+          <Text style={[typo.body, { marginTop: material ? 8 : 2, color: theme.muted, fontVariant: ['tabular-nums'] }]}>
             {plural(data?.totalRehearsals ?? 0, 'rehearsal')} · {plural(data?.totalSelftapes ?? 0, 'self-tape')}
           </Text>
         </View>
+        <SearchField value={query} onChangeText={setQuery} placeholder="Search history" />
+      </View>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: tabBarHeight + 24, gap: 16 }}
+        refreshControl={<RefreshControl refreshing={refreshing} tintColor={theme.accent} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
+      >
 
-        <SearchField value={query} onChangeText={setQuery} placeholder="Search scripts" />
-
-        {/* What's kept on the phone: always there, online or not. */}
-        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('DeviceRecordings')} accessibilityRole="button">
-          <Card padding={16} style={styles.row}>
-            <Icon name="phone" size={22} color={theme.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.rowTitle, { color: theme.text }]}>On this device</Text>
-              <Text style={[styles.meta, { color: theme.muted }]}>
-                {onPhone ? `${onPhone} offline ${onPhone === 1 ? 'recording' : 'recordings'}` : 'Playable offline'}
-              </Text>
-            </View>
-            <Icon name="forward" size={16} color={theme.muted} />
-          </Card>
-        </TouchableOpacity>
+        {/* What's kept on the phone: always there, online or not. Android: a
+            tonal (primaryContainer) card; iOS: the neutral surface. */}
+        <Pressable onPress={() => navigation.navigate('DeviceRecordings')} android_ripple={RIPPLE} accessibilityRole="button"
+          style={({ pressed }) => [styles.row, styles.mdDevice, { backgroundColor: material ? theme.accentSurface : theme.surfaceAlt }, !material && pressed && { opacity: PRESS_OPACITY }]}>
+          {material ? null : <Icon name="doc" size={22} color={theme.accent} />}
+          <View style={{ flex: 1 }}>
+            <Text style={[typo.rowTitle, { color: theme.text }]}>On this device</Text>
+            <Text style={[material ? md.body : typo.small, { color: theme.muted }]}>
+              {onPhone ? `${onPhone} offline ${onPhone === 1 ? 'recording' : 'recordings'}` : 'Playable offline'}
+            </Text>
+          </View>
+          <Icon name="forward" size={material ? 24 : 16} color={theme.text} />
+        </Pressable>
 
         <SegmentedControl options={FILTERS} value={filter} onChange={setFilter} />
 
@@ -118,35 +120,21 @@ export default function HistoryScreen({ navigation }: Props) {
             <GradientButton small label="Go to my scripts" onPress={() => navigation.navigate('Main', { screen: 'Home' })} style={{ marginTop: 14 }} />
           </Card>
         ) : (
-          <View style={{ gap: 10 }}>
-            <Text style={[styles.section, { color: theme.text }]} accessibilityRole="header">Recent scripts</Text>
-            <Card padding={0}>
-              {shown.length === 0 ? (
-                <Text style={[styles.meta, { color: theme.muted, padding: 16 }]}>
-                  {q ? `No scripts match “${query.trim()}”.` : filter === 'rehearsals' ? 'No rehearsals yet.' : 'No self-tapes yet.'}
-                </Text>
-              ) : shown.map((s, i) => {
-                const title = formatScriptTitle(s.title);
-                const counts = filter === 'rehearsals' ? plural(s.rehearsalCount, 'rehearsal') : filter === 'selftapes' ? plural(s.selftapeCount, 'self-tape') : countLabel(s.rehearsalCount, s.selftapeCount);
-                return (
-                  <TouchableOpacity
-                    key={s.projectId}
-                    activeOpacity={PRESS_OPACITY}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${title}, ${counts}`}
-                    onPress={() => navigation.navigate('HistoryScript', { id: s.projectId })}
-                    style={[styles.row, styles.listRow, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}
-                  >
-                    <Icon name="doc" size={22} color={theme.accent} />
-                    <View style={{ flex: 1 }}>
-                      <Text numberOfLines={1} style={[styles.rowTitle, { color: theme.text }]}>{title}</Text>
-                      <Text style={[styles.meta, { color: theme.muted }]}>{counts} · {day(s.lastActivityAt)}</Text>
-                    </View>
-                    <Icon name="forward" size={16} color={theme.muted} />
-                  </TouchableOpacity>
-                );
-              })}
-            </Card>
+          <View>
+            <SectionTitle title="Recent scripts" />
+            {shown.length === 0 ? (
+              <Text style={[typo.body, { color: theme.muted, paddingVertical: 16 }]}>
+                {q ? `No scripts match “${query.trim()}”.` : filter === 'rehearsals' ? 'No rehearsals yet.' : 'No self-tapes yet.'}
+              </Text>
+            ) : shown.map((s) => {
+              const title = formatScriptTitle(s.title);
+              const counts = filter === 'rehearsals' ? plural(s.rehearsalCount, 'rehearsal') : filter === 'selftapes' ? plural(s.selftapeCount, 'self-tape') : countLabel(s.rehearsalCount, s.selftapeCount);
+              return (
+                <ListRow key={s.projectId} title={title} subtitle={`${counts} · ${day(s.lastActivityAt)}`} trailing="chevron" accessibilityLabel={`${title}, ${counts}`}
+                  leading={material ? undefined : <Icon name="doc" size={22} color={theme.accent} />}
+                  onPress={() => navigation.navigate('HistoryScript', { id: s.projectId })} />
+              );
+            })}
           </View>
         )}
       </ScrollView>
@@ -155,12 +143,9 @@ export default function HistoryScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.bold, fontSize: 34, letterSpacing: -0.6 },
-  h3: { fontFamily: fonts.semibold, fontSize: 17, textAlign: 'center' },
-  section: { fontFamily: fonts.semibold, fontSize: 20 },
-  body: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, textAlign: 'center', marginTop: 4 },
+  h3: { ...fonts.semibold, fontSize: 17, textAlign: 'center' },
+  body: { ...fonts.regular, fontSize: 15, lineHeight: 21, textAlign: 'center', marginTop: 4 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  listRow: { paddingHorizontal: 16, paddingVertical: 12, minHeight: 60 },
-  rowTitle: { fontFamily: fonts.semibold, fontSize: 17 },
-  meta: { fontFamily: fonts.regular, fontSize: 15, marginTop: 1 },
+  fixedHead: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8, gap: 16 },
+  mdDevice: { borderRadius: mdShape.card, paddingHorizontal: 16, paddingVertical: 14, gap: 16, overflow: 'hidden' },
 });

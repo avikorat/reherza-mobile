@@ -1,9 +1,10 @@
 import React from 'react';
-import { Text, StyleSheet, TouchableOpacity, type StyleProp, type ViewStyle } from 'react-native';
+import { Text, StyleSheet, TouchableOpacity, Pressable, type StyleProp, type ViewStyle } from 'react-native';
 import Icon from './Icon';
 import type { IconName } from './icons';
 import { useTheme } from '../ThemeContext';
-import { fonts, radii, PRESS_OPACITY, buttonSpacing } from '../theme';
+import { fonts, radii, PRESS_OPACITY, buttonSpacing, material, md, mdShape } from '../theme';
+import { sentenceCase } from '../lib/format';
 
 interface OutlineButtonProps {
   label: string;
@@ -19,9 +20,9 @@ interface OutlineButtonProps {
   flex?: boolean;
 }
 
-// The secondary action: a tinted button (Highlight Blue fill, accent label),
-// the platform's "bordered" style in design spec v5. Same 52 pt / 10 pt shape
-// as the primary so a pair of them lines up.
+// The secondary action. iOS (design review v7): the neutral surface with a
+// navy label (red for danger), the same 52 pt / 13 pt shape as the primary so
+// a pair of them lines up. The label wraps rather than shrinking.
 export default function OutlineButton({
   label,
   icon,
@@ -33,8 +34,25 @@ export default function OutlineButton({
   flex,
 }: OutlineButtonProps) {
   const { theme } = useTheme();
-  const color = danger ? theme.destructive : secondary ? theme.accent2 : theme.accent;
-  const backgroundColor = danger ? theme.destructiveBg : theme.accentSurface;
+  // Android: Material's outlined button, a 1dp Border Grey stadium with an
+  // onSurface label (the destructive colour for danger).
+  if (material) {
+    const fg = danger ? theme.destructive : theme.text;
+    return (
+      <Pressable
+        onPress={onPress}
+        android_ripple={{ color: 'rgba(10,16,32,0.10)' }}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        style={[styles.md, { borderColor: theme.border, minHeight: small ? mdShape.buttonSmall : mdShape.buttonHeight }, flex && { flex: 1 }, style]}
+      >
+        {icon ? <Icon name={icon} size={18} color={fg} /> : null}
+        <Text style={[md.label, { fontSize: 15, color: fg }]}>{sentenceCase(label)}</Text>
+      </Pressable>
+    );
+  }
+  const color = danger ? theme.destructive : theme.text;
+  const backgroundColor = theme.surfaceAlt;
 
   return (
     <TouchableOpacity activeOpacity={PRESS_OPACITY}
@@ -44,7 +62,7 @@ export default function OutlineButton({
       style={[styles.btn, { backgroundColor, minHeight: small ? buttonSpacing.minHeight : buttonSpacing.height }, flex && { flex: 1 }, style]}
     >
       {icon ? <Icon name={icon} size={small ? 16 : 18} color={color} /> : null}
-      <Text style={[styles.label, { color, fontSize: small ? 15 : 17 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} maxFontSizeMultiplier={1.3}>{label}</Text>
+      <Text style={[styles.label, { color, fontSize: small ? 15 : 17 }]}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -57,6 +75,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     paddingHorizontal: buttonSpacing.padX,
+    paddingVertical: 8,
   },
-  label: { fontFamily: fonts.semibold },
+  label: { ...fonts.semibold, textAlign: 'center' },
+  md: { borderRadius: mdShape.stadium, borderWidth: 1, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 24 },
 });

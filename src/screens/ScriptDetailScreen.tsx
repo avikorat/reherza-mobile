@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Pressable, ActivityIndicator, Alert } from 'react-native';
 import Icon from '../components/Icon';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
@@ -9,16 +9,17 @@ import Card from '../components/Card';
 import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
 import PickerSheet from '../components/PickerSheet';
-import ParseProgress from '../components/ParseProgress';
+import { ParsePreparing } from '../components/ParseProgress';
 import SelfTapeSheet, { type BlockedStart } from '../components/SelfTapeSheet';
 import { useToast } from '../components/Toast';
-import { MoreButton, NavBar } from '../components/Bits';
+import { Chip, ChipRow, IconButton, IconTile, ListRow, MoreButton, NavBar, RIPPLE, SectionTitle, TextButton } from '../components/Bits';
 import { useTheme } from '../ThemeContext';
 import { ApiError, Projects, Tts, Usage, Voices } from '../api';
 import { playBase64 } from '../lib/audio';
 import { creditsLabel, formatScriptTitle, isAllowanceFailure, isSpokenDialogue, nameCase } from '../lib/format';
 import { showMenu } from '../lib/menu';
-import { fonts, radii, palette, PRESS_OPACITY, controlChip } from '../theme';
+import { diag } from '../lib/diag';
+import { fonts, radii, palette, PRESS_OPACITY, controlChip, material, md, mdShape, typo } from '../theme';
 import type { ParsedLine, Project, RootStackParamList, UsageInfo, Voice, VoiceAssignment } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ScriptDetail'>;
@@ -123,11 +124,14 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
       const res = await Tts.speak({ text: PREVIEW_LINE, voiceId });
       // The server's mock clip is a malformed, empty WAV: there is nothing to
       // play, so say so instead of feeding it to the player.
-      if (res.mock) { toast({ title: 'Using mock audio, add ELEVENLABS_API_KEY for real voices' }); done(); return; }
+      if (res.mock) { toast({ title: "Voice previews aren't available right now." }); done(); return; }
       await playBase64(res.audioBase64, res.mimeType, done);
-    } catch {
+    } catch (e) {
       done();
-      toast({ title: 'Voice failed to generate. Try again.', variant: 'destructive' });
+      diag('tts.preview.failed', { status: e instanceof ApiError ? e.status : -1, message: e instanceof Error ? e.message : String(e) });
+      toast(e instanceof ApiError && e.status === 402
+        ? { title: 'Not enough credits to preview voices', description: e.message, variant: 'destructive' }
+        : { title: 'Voice failed to generate. Try again.', variant: 'destructive' });
     }
   };
 
@@ -232,7 +236,7 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
   const chip = (label: string, tone: 'warning' | 'danger') => (
     <View style={[styles.statusChip, { backgroundColor: tone === 'danger' ? theme.destructiveBg : theme.warningBg }]}>
       <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: tone === 'danger' ? theme.destructive : theme.warning }} />
-      <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: tone === 'danger' ? theme.destructive : theme.warning }}>{label}</Text>
+      <Text style={{ ...fonts.semibold, fontSize: 13, color: tone === 'danger' ? theme.destructive : theme.warning }}>{label}</Text>
     </View>
   );
 
@@ -248,26 +252,31 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
       { label: 'View history', onPress: () => navigation.navigate('HistoryScript', { id: projectId }) },
     ]);
 
-  // Design spec v5, screen 04: roles, scene partners with their voices, the
-  // script behind one row, and the two ways to start at the bottom.
+  // Roles as chips, scene partners with their voices, the script behind one
+  // row, and the two ways to start at the foot (Android: Material review, 04
+  // and 15; iOS: design review v7, 04 and 15). While parsing, the
+  // preparing-script view.
   return (
     <Screen padded={false}>
-      <NavBar title="Rehearsal Setup" onBack={() => navigation.goBack()} right={<MoreButton onPress={menu} />} />
+      <NavBar title={material ? (processing ? 'Preparing script' : 'Rehearsal Setup') : undefined} onBack={() => navigation.goBack()} right={<MoreButton onPress={menu} />} />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40, gap: 16 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24, gap: 16, flexGrow: 1 }}>
         <View>
-          <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">{title}</Text>
-          {processing || failed ? (
+          {/* iOS names the state first while parsing, the script beneath it. */}
+          <Text style={[typo.headline, { color: theme.text }]} accessibilityRole="header">{processing && !material ? 'Preparing script' : title}</Text>
+          {processing ? (
+            material ? null : <Text style={[typo.rowTitle, { color: theme.text, marginTop: 4 }]}>{title}</Text>
+          ) : failed ? (
             <View style={{ marginTop: 8 }}>
-              {chip(processing ? 'Parsing your script…' : limitReached ? 'Paused — out of credits' : 'Parsing failed', processing || limitReached ? 'warning' : 'danger')}
+              {chip(limitReached ? 'Paused — out of credits' : 'Parsing failed', limitReached ? 'warning' : 'danger')}
             </View>
           ) : (
-            <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.muted, marginTop: 4 }}>
+            <Text style={[typo.body, { marginTop: material ? 12 : 4, color: theme.muted }]}>
               {speakers.length} character{speakers.length === 1 ? '' : 's'} · {lines.length} lines
             </Text>
           )}
           {overLimit && !processing && !failed ? (
-            <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.warning, marginTop: 10 }}>
+            <Text style={{ ...fonts.regular, fontSize: 13, lineHeight: 19, color: theme.warning, marginTop: 10 }}>
               {isLibrary
                 ? "You're out of credits. Reherza Library scenes are always free to rehearse, so you can start this one as normal — scoring your performance afterwards is what needs credits."
                 : "You're out of credits. You can still rehearse this script with the lines it came with, but testing, previewing or generating new voices is paused until it resets — and any line you edit from now on will play as a silent read until then."}
@@ -276,9 +285,7 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
         </View>
 
         {processing ? (
-          <View style={[styles.banner, { backgroundColor: theme.warningBg }]}>
-            <ParseProgress startedAt={project.parseStartedAt} />
-          </View>
+          <View style={{ marginTop: material ? 20 : 4 }}><ParsePreparing startedAt={project.parseStartedAt} /></View>
         ) : null}
 
         {failed ? (
@@ -286,17 +293,17 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
             <View style={{ flexDirection: 'row', gap: 12 }}>
               <Icon name={limitReached ? 'bolt' : 'warning'} size={22} color={limitReached ? theme.warning : theme.destructive} />
               <View style={{ flex: 1 }}>
-                <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: limitReached ? theme.warning : theme.destructive }}>
+                <Text style={{ ...fonts.semibold, fontSize: 15, color: limitReached ? theme.warning : theme.destructive }}>
                   {limitReached ? "You're out of credits" : "We couldn't read this script"}
                 </Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 2 }}>
+                <Text style={{ ...fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 2 }}>
                   {project.parseError ||
                     (limitReached
                       ? 'Parsing stopped because you ran out of credits. Your script is saved.'
                       : "The file may be scanned, image-only, or in a format we don't recognise yet. Your upload is saved.")}
                 </Text>
                 {limitReached ? (
-                  <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
+                  <Text style={{ ...fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
                     {canReprocessNow
                       ? 'Your script is saved and you have credits again — pick up where it stopped.'
                       : 'Your script is saved — parsing resumes when you retry after your limit resets.'}
@@ -304,9 +311,9 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
                 ) : null}
                 {project.rawScript && lines.length === 0 ? (
                   <View style={{ marginTop: 10 }}>
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.text }}>Your script text — nothing was lost</Text>
+                    <Text style={{ ...fonts.semibold, fontSize: 13, color: theme.text }}>Your script text — nothing was lost</Text>
                     <ScrollView nestedScrollEnabled style={{ maxHeight: 220, marginTop: 6, backgroundColor: theme.surface, borderRadius: 8 }} contentContainerStyle={{ padding: 10 }}>
-                      <Text selectable style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.text }}>{project.rawScript}</Text>
+                      <Text selectable style={{ ...fonts.regular, fontSize: 13, lineHeight: 19, color: theme.text }}>{project.rawScript}</Text>
                     </ScrollView>
                     <OutlineButton
                       small
@@ -336,93 +343,72 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
           </View>
         ) : null}
 
-        {processing ? (
-          <Card padding={20} style={{ alignItems: 'center' }}>
-            <Icon name="hourglass" size={24} color={theme.muted} style={{ marginBottom: 10 }} />
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: theme.text, marginBottom: 4 }}>Setup unlocks when parsing finishes</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, textAlign: 'center' }}>Choose your character and assign voices once your script is ready.</Text>
-          </Card>
+        {!processing && !failed ? (
+          <View>
+            <SectionTitle title="Your roles" right={material ? undefined : <IconButton icon="info" label="About choosing roles" color={theme.muted} onPress={roleInfo} />} />
+            <ChipRow>
+              {speakers.map((sp) => (
+                <Chip key={sp} check label={nameCase(sp)} selected={roles.includes(sp)} onPress={() => toggleRole(sp)} />
+              ))}
+            </ChipRow>
+          </View>
         ) : null}
 
-        {!processing && !failed ? (
-          <Card padding={16}>
-            <View style={styles.cardHead}>
-              <Text style={[styles.cardTitle, { color: theme.text }]}>Your role(s)</Text>
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={roleInfo} accessibilityRole="button" accessibilityLabel="About choosing roles" style={styles.icon44}>
-                <Icon name="info" size={20} color={theme.muted} />
-              </TouchableOpacity>
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {speakers.map((sp) => {
-                const on = roles.includes(sp);
+        {/* Android: one partners container with dividers; iOS: a card each. */}
+        {!processing && !failed && me && others.length > 0 ? (
+          <View>
+            <SectionTitle title="Scene partners" />
+            <View style={material ? [styles.mdPartners, { backgroundColor: theme.surfaceAlt }] : { gap: 10 }}>
+              {others.map((sp, i) => {
+                const a = assignmentOf(sp);
+                const v = a ? voices.find((x) => x.voiceId === a.voiceId) : null;
+                const detail = [a ? v?.name ?? a.voiceName : null, ...(v ? [v.gender, v.accent] : [])].filter(Boolean).map((t) => nameCase(t!)).join(' · ');
                 return (
-                  <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                    key={sp}
-                    onPress={() => toggleRole(sp)}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: on }}
-                    accessibilityLabel={nameCase(sp)}
-                    style={[styles.roleChip, { backgroundColor: on ? theme.accent : theme.surfaceAlt }]}
-                  >
-                    {on ? <Icon name="check" size={15} color={palette.white} /> : null}
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 15, color: on ? palette.white : theme.text }}>{nameCase(sp)}</Text>
-                  </TouchableOpacity>
+                  <View key={sp} style={material ? [styles.mdPartner, i > 0 && { borderTopWidth: 1, borderTopColor: theme.divider }] : [styles.partnerCard, { backgroundColor: theme.surfaceAlt }]}>
+                    <Pressable onPress={() => setPicking(sp)} android_ripple={RIPPLE} accessibilityRole="button" accessibilityLabel={`${nameCase(sp)}, voice ${a ? v?.name ?? a.voiceName : 'not chosen'}`} accessibilityHint="Choose this partner's voice"
+                      style={({ pressed }) => [{ flex: 1, paddingVertical: material ? 14 : 12, gap: material ? 4 : 2 }, !material && pressed && { opacity: PRESS_OPACITY }]}>
+                      <Text style={[typo.rowTitle, { color: theme.text }]}>{nameCase(sp)}</Text>
+                      {material ? (
+                        <Text numberOfLines={1} style={[md.body, { color: a ? theme.muted : theme.accent }]}>{a ? detail : 'Choose a voice'}</Text>
+                      ) : (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Text numberOfLines={1} style={[typo.small, { flexShrink: 1, color: a ? theme.muted : theme.accent }]}>{a ? detail : 'Choose a voice'}</Text>
+                          <Icon name="down" size={10} color={a ? theme.muted : theme.accent} />
+                        </View>
+                      )}
+                    </Pressable>
+                    {a ? (
+                      <Pressable onPress={() => preview(a.voiceId)} disabled={!!previewing || overLimit} android_ripple={{ ...RIPPLE, borderless: true, radius: 24 }} accessibilityRole="button" accessibilityLabel={`Preview ${v?.name ?? a.voiceName}`} style={[styles.icon44, { width: 48, height: 48, opacity: overLimit ? 0.38 : 1 }]}>
+                        {previewing === a.voiceId ? <ActivityIndicator color={theme.accent} /> : <Icon name="play" size={material ? 28 : 26} color={theme.accent} />}
+                      </Pressable>
+                    ) : null}
+                  </View>
                 );
               })}
             </View>
-          </Card>
-        ) : null}
-
-        {!processing && !failed && me && others.length > 0 ? (
-          <Card padding={16}>
-            <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 4 }]}>Scene partners</Text>
-            {others.map((sp, i) => {
-              const a = assignmentOf(sp);
-              const v = a ? voices.find((x) => x.voiceId === a.voiceId) : null;
-              const detail = v ? [v.gender, v.accent].filter(Boolean).map((t) => nameCase(t!)).join(' · ') : '';
-              return (
-                <View key={sp} style={[styles.partner, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: theme.text }}>{nameCase(sp)}</Text>
-                    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setPicking(sp)} accessibilityRole="button" accessibilityLabel={`Voice for ${nameCase(sp)}: ${a ? v?.name ?? a.voiceName : 'not chosen'}`} style={styles.voiceRow}>
-                      <Text numberOfLines={1} style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.accent }}>{a ? v?.name ?? a.voiceName : 'Choose a voice'}</Text>
-                      <Icon name="down" size={14} color={theme.accent} />
-                    </TouchableOpacity>
-                    {detail ? <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>{detail}</Text> : null}
-                  </View>
-                  {a ? (
-                    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => preview(a.voiceId)} disabled={!!previewing || overLimit} accessibilityRole="button" accessibilityLabel={`Preview ${v?.name ?? a.voiceName}`} style={[styles.icon44, { opacity: overLimit ? 0.5 : 1 }]}>
-                      {previewing === a.voiceId ? <ActivityIndicator color={theme.accent} /> : <Icon name="play" size={28} color={theme.accent} />}
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              );
-            })}
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={testVoice} disabled={testing || overLimit} accessibilityRole="button" accessibilityHint="Plays a short line so you can check you can hear your scene partner" style={[styles.testAudio, { borderTopColor: theme.divider, opacity: overLimit ? 0.5 : 1 }]}>
-              <Icon name="speaker" size={18} color={theme.accent} />
-              <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.accent }}>{testing ? 'Playing…' : 'Test audio'}</Text>
-            </TouchableOpacity>
-          </Card>
+            <View style={{ marginTop: 8, opacity: overLimit ? 0.38 : 1 }} pointerEvents={testing || overLimit ? 'none' : 'auto'}>
+              <TextButton label={testing ? 'Playing…' : 'Test audio'} onPress={testVoice} />
+            </View>
+          </View>
         ) : null}
 
         {lines.length ? (
-          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setShowScript((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: showScript }}>
-            <Card padding={16} style={styles.scriptRow}>
-              <Icon name="doc" size={20} color={theme.accent} />
-              <Text style={{ flex: 1, fontFamily: fonts.regular, fontSize: 17, color: theme.text }}>{isLibrary ? 'View script' : 'View & edit script'}</Text>
-              <Icon name={showScript ? 'down' : 'forward'} size={16} color={theme.muted} />
-            </Card>
-          </TouchableOpacity>
+          <ListRow
+            title={isLibrary ? 'View script' : 'View & edit script'}
+            leading={material ? undefined : <IconTile tint />}
+            trailing={<Icon name={showScript ? 'down' : 'forward'} size={material ? 24 : 14} color={theme.muted} />}
+            onPress={() => setShowScript((v) => !v)}
+          />
         ) : null}
 
         {lines.length && showScript ? (
           <Card padding={0}>
             <View style={[styles.dialogueHead, { borderBottomColor: theme.divider }]}>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }}>{lines.length} lines total</Text>
+              <Text style={{ ...fonts.regular, fontSize: 13, color: theme.muted }}>{lines.length} lines total</Text>
               {!isLibrary ? (
                 <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ScriptEditor', { id: projectId })} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}>
                   <Icon name="pencil" size={15} color={theme.accent} />
-                  <Text style={{ fontFamily: fonts.medium, fontSize: 15, color: theme.accent }}>Edit lines</Text>
+                  <Text style={{ ...fonts.medium, fontSize: 15, color: theme.accent }}>Edit lines</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -435,14 +421,14 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}
                 >
                   <Box on={allSelected} />
-                  <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: theme.muted }}>{allSelected ? 'Clear all' : 'Select all'}</Text>
+                  <Text style={{ ...fonts.medium, fontSize: 13, color: theme.muted }}>{allSelected ? 'Clear all' : 'Select all'}</Text>
                 </TouchableOpacity>
                 {selected.size > 0 ? (
                   <>
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: theme.text }}>{selected.size} selected</Text>
+                    <Text style={{ ...fonts.semibold, fontSize: 13, color: theme.text }}>{selected.size} selected</Text>
                     <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void confirmDelete([...selected])} disabled={deleting} accessibilityRole="button" style={[styles.delBtn, { backgroundColor: theme.destructive }]}>
                       <Icon name="trash" size={14} color={palette.white} />
-                      <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: palette.white }}>{deleting ? 'Deleting…' : `Delete Selected (${selected.size})`}</Text>
+                      <Text style={{ ...fonts.semibold, fontSize: 13, color: palette.white }}>{deleting ? 'Deleting…' : `Delete Selected (${selected.size})`}</Text>
                     </TouchableOpacity>
                   </>
                 ) : null}
@@ -465,10 +451,10 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
                     </TouchableOpacity>
                   ) : null}
                   <View style={{ flex: 1, paddingVertical: 2 }}>
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 13, color: mine ? theme.accent : theme.muted }}>
+                    <Text style={{ ...fonts.semibold, fontSize: 13, color: mine ? theme.accent : theme.muted }}>
                       {nameCase(l.speaker)}{mine ? ' (you)' : ''}
                     </Text>
-                    <Text style={{ fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: theme.text }}>{l.text}</Text>
+                    <Text style={{ ...fonts.regular, fontSize: 15, lineHeight: 21, color: theme.text }}>{l.text}</Text>
                   </View>
                   {!isLibrary ? (
                     <TouchableOpacity activeOpacity={PRESS_OPACITY} hitSlop={4} onPress={() => void confirmDelete([l.lineIndex])} disabled={deleting} accessibilityRole="button" accessibilityLabel="Delete line" style={styles.boxHit}>
@@ -481,17 +467,29 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
           </Card>
         ) : null}
 
+        {/* The actions sit at the foot of the screen. */}
+        <View style={{ flex: 1 }} />
+
         {!processing && !failed && !me ? (
-          <Text style={[styles.hint, { color: theme.muted }]}>Select your character above to continue</Text>
+          <Text style={[material ? md.body : styles.hint, { color: theme.muted, textAlign: 'center' }]}>Select your character above to continue</Text>
         ) : !processing && !failed && !ready && others.length > 0 ? (
-          <Text style={[styles.hint, { color: theme.muted }]}>Assign a voice to each character to begin</Text>
+          <Text style={[material ? md.body : styles.hint, { color: theme.muted, textAlign: 'center' }]}>Assign a voice to each character to begin</Text>
         ) : null}
 
-        {/* Rendered only when they work — never a disabled primary. */}
+        {processing ? (
+          <OutlineButton label="Back to scripts" onPress={() => navigation.navigate('Main', { screen: 'Home' })} />
+        ) : null}
+
+        {/* Rendered only when they work — never a disabled primary. The cost
+            comes first: Library scenes are free; a script's first run in a new
+            cast may need a voice generated. */}
         {ready ? (
-          <View style={{ gap: 12 }}>
+          <View style={{ gap: material ? 12 : 10 }}>
+            <Text style={[material ? md.body : typo.small, { color: theme.muted, textAlign: 'center' }]}>
+              {isLibrary ? 'No additional credits required' : 'Starting may use a credit if a partner is voiced for the first time'}
+            </Text>
             <GradientButton label="Start Rehearsal" onPress={() => navigation.navigate('RehearsalRoom', { id: projectId })} />
-            <OutlineButton icon="video" label="Record Self-Tape" onPress={() => setSelfTapeOpen(true)} />
+            <OutlineButton label="Record Self-Tape" onPress={() => setSelfTapeOpen(true)} />
           </View>
         ) : null}
       </ScrollView>
@@ -519,27 +517,22 @@ function Box({ on }: { on: boolean }) {
   const { theme } = useTheme();
   return (
     <View style={{ width: 20, height: 20, borderRadius: 5, borderWidth: 1.5, borderColor: on ? theme.accent : theme.borderStrong, backgroundColor: on ? theme.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-      {on ? <Icon name="check" size={13} color={palette.white} /> : null}
+      {on ? <Icon name="check" size={13} color={theme.onAccent} /> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.bold, fontSize: 28, letterSpacing: -0.5 },
   statusChip: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 4 },
   banner: { borderRadius: radii.card, padding: 16 },
-  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: -8, marginBottom: 4 },
-  cardTitle: { fontFamily: fonts.semibold, fontSize: 17 },
   icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  roleChip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, minWidth: 88, paddingHorizontal: 16, borderRadius: radii.button },
-  partner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
-  voiceRow: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 32 },
-  testAudio: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, marginTop: 4, borderTopWidth: StyleSheet.hairlineWidth },
-  scriptRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  hint: { fontFamily: fonts.regular, fontSize: 13, textAlign: 'center' },
+  partnerCard: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: radii.card, paddingLeft: 14, paddingRight: 4 },
+  hint: { ...fonts.regular, fontSize: 13, textAlign: 'center' },
   dialogueHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth },
   selectBar: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingHorizontal: 16, paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth },
   delBtn: { ...controlChip, borderRadius: radii.button },
   line: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 8 },
   boxHit: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  mdPartners: { borderRadius: mdShape.card, paddingLeft: 16, paddingRight: 8, overflow: 'hidden' },
+  mdPartner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginRight: 8 },
 });

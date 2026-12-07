@@ -44,9 +44,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             { top: insets.top + 8, opacity, backgroundColor: bad ? theme.destructive : theme.surface, borderColor: bad ? theme.destructive : theme.border, shadowColor: theme.shadow },
           ]}
         >
-          <Text style={{ fontFamily: fonts.bold, fontSize: 13.5, color: bad ? palette.white : theme.text }}>{current.title}</Text>
+          <Text style={{ ...fonts.bold, fontSize: 13.5, color: bad ? palette.white : theme.text }}>{current.title}</Text>
           {current.description ? (
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, marginTop: 2, color: bad ? palette.white : theme.muted }}>{current.description}</Text>
+            <Text style={{ ...fonts.regular, fontSize: 12.5, marginTop: 2, color: bad ? palette.white : theme.muted }}>{current.description}</Text>
           ) : null}
         </Animated.View>
       ) : null}

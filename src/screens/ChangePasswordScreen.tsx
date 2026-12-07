@@ -49,17 +49,17 @@ export default function ChangePasswordScreen({ navigation }: Props) {
     <Screen padded={false} keyboardAvoiding>
       <NavBar title="Change password" onBack={() => navigation.goBack()} backLabel="Settings" />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32, gap: 16 }}>
-        <Text style={{ fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: theme.muted }}>
+        <Text style={{ ...fonts.regular, fontSize: 15, lineHeight: 21, color: theme.muted }}>
           Use at least 8 characters. You'll stay signed in on this device.
         </Text>
         <Field label="Current password" value={pw.current} onChangeText={(v) => setPw((p) => ({ ...p, current: v }))} secure showToggle autoComplete="current-password" />
         <Field label="New password" value={pw.next} onChangeText={(v) => setPw((p) => ({ ...p, next: v }))} secure showToggle autoComplete="new-password" />
         <Field label="Confirm new password" value={pw.confirm} onChangeText={(v) => setPw((p) => ({ ...p, confirm: v }))} secure showToggle autoComplete="new-password" returnKeyType="go" onSubmitEditing={() => void save()} />
-        {error ? <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.regular, fontSize: 15, color: theme.destructive }}>{error}</Text> : null}
+        {error ? <Text accessibilityLiveRegion="polite" style={{ ...fonts.regular, fontSize: 15, color: theme.destructive }}>{error}</Text> : null}
         <View style={{ gap: 4 }}>
           <GradientButton label={saving ? 'Saving…' : 'Update password'} disabled={saving} onPress={() => void save()} />
           <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('ResetPassword', { email: user?.email })} accessibilityRole="link" style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'center' }}>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.accent }}>Forgot your current password?</Text>
+            <Text style={{ ...fonts.regular, fontSize: 17, color: theme.accent }}>Forgot your current password?</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>

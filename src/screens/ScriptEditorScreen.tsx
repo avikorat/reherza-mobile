@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,13 +8,14 @@ import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
 import PickerSheet from '../components/PickerSheet';
 import { useToast } from '../components/Toast';
-import { BackButton, HeaderAction } from '../components/Bits';
+import { BackButton, Chip as MdChip, ChipRow, HeaderAction, IconButton, ListRow, MoreButton, NavBar, TextButton } from '../components/Bits';
+import Field from '../components/Field';
 import Icon from '../components/Icon';
 import type { IconName } from '../components/icons';
 import { useTheme } from '../ThemeContext';
 import { ApiError, Projects } from '../api';
-import { creditsLabel, formatScriptTitle, spokenDialogueCount } from '../lib/format';
-import { fonts, radii, palette, PRESS_OPACITY, controlChip } from '../theme';
+import { creditsLabel, formatScriptTitle, nameCase, spokenDialogueCount } from '../lib/format';
+import { fonts, radii, PRESS_OPACITY, material, md, mdShape, typo } from '../theme';
 import type { ParsedLine, Project, RootStackParamList } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ScriptEditor'>;
@@ -82,6 +83,7 @@ export default function ScriptEditorScreen({ navigation, route }: Props) {
   const [showActions, setShowActions] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reprocessing, setReprocessing] = useState(false);
+  const [sheet, setSheet] = useState<{ title: string; items: Array<{ label: string; run: () => void }> } | null>(null);
   const [emotionFor, setEmotionFor] = useState<string | null>(null);
   const selections = useRef<Record<string, number>>({});
   const deletedSpoken = useRef<Set<string>>(new Set());
@@ -315,9 +317,9 @@ export default function ScriptEditorScreen({ navigation, route }: Props) {
     return (
       <Screen>
         <BackButton onPress={() => navigation.goBack()} />
-        <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', marginTop: 24, padding: 24 }]}>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.text }}>This scene can't be edited</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 13.5, lineHeight: 20, color: theme.muted, textAlign: 'center', marginTop: 8 }}>
+        <View style={[styles.card, material ? { borderColor: theme.border, backgroundColor: theme.surface } : { borderWidth: 0, backgroundColor: theme.surfaceAlt }, { alignItems: 'center', marginTop: 24, padding: 24 }]}>
+          <Text style={{ ...fonts.bold, fontSize: 16, color: theme.text }}>This scene can't be edited</Text>
+          <Text style={{ ...fonts.regular, fontSize: 13.5, lineHeight: 20, color: theme.muted, textAlign: 'center', marginTop: 8 }}>
             Reherza Library scenes are shared, so they stay as written — and they stay free to rehearse. To work on your own version, add the script to your own scripts.
           </Text>
           <GradientButton small label="Back to the scene" onPress={() => navigation.goBack()} style={{ marginTop: 16 }} />
@@ -328,176 +330,211 @@ export default function ScriptEditorScreen({ navigation, route }: Props) {
 
   const link = (label: string, onPress: () => void, disabled = false) => (
     <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onPress} disabled={disabled} accessibilityRole="button" style={{ minHeight: 32, justifyContent: 'center', opacity: disabled ? 0.4 : 1 }}>
-      <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.accent }}>{label}</Text>
+      <Text style={{ ...fonts.semibold, fontSize: 12.5, color: theme.accent }}>{label}</Text>
     </TouchableOpacity>
   );
-  const fieldLabel = (t: string) => <Text style={[styles.fieldLabel, { color: theme.muted }]}>{t}</Text>;
-  const box = (extra?: object) => [styles.input, { borderColor: theme.border, backgroundColor: theme.bg, color: theme.text }, extra];
+  // An empty state: Android outlined, iOS on the neutral surface.
+  const emptyCard = [styles.card, material ? { borderColor: theme.border, backgroundColor: theme.surface } : { borderWidth: 0, backgroundColor: theme.surfaceAlt }, { alignItems: 'center' as const, padding: 24 }];
+  const legend = () =>
+    Alert.alert('Editing lines', "Every line can hold three things, edited independently:\n\nDialogue: the spoken line, performed during rehearsal.\n\nAction: a stage direction. Not spoken, but used as context for your scene partner's delivery.\n\nNote: a personal reminder. Not spoken.");
+
+  // Android: a line's actions on a sheet (Android's alert holds only two).
+  const lineMenu = (i: number) => {
+    const l = lines[i];
+    if (!l) return;
+    const isLast = i === lines.length - 1;
+    setSheet({
+      title: `Line ${i + 1}`,
+      items: [
+        ...(i > 0 && !isFiltered ? [{ label: 'Move up', run: () => move(i, -1) }] : []),
+        ...(!isLast && !isFiltered ? [{ label: 'Move down', run: () => move(i, 1) }] : []),
+        { label: 'Split at cursor', run: () => split(l.clientId) },
+        ...(!isLast && !isFiltered ? [{ label: 'Merge with next line', run: () => mergeDown(i) }] : []),
+        { label: 'Add line below', run: () => addAfter(i) },
+        { label: 'Delete line', run: () => remove(i) },
+      ],
+    });
+  };
+  const moreMenu = (i: number) => {
+    const l = lines[i];
+    if (!l) return;
+    setSheet({
+      title: `Line ${i + 1}`,
+      items: [
+        ...(!l.showNote ? [{ label: 'Add a note', run: () => update(l.clientId, { showNote: true }) }] : []),
+        ...(!l.showPerformance ? [{ label: 'Add performance', run: () => update(l.clientId, { showPerformance: true }) }] : []),
+        ...(!l.showAction && showActions ? [{ label: 'Add an action', run: () => update(l.clientId, { showAction: true }) }] : []),
+        { label: 'More options…', run: () => setTimeout(() => lineMenu(i), 350) },
+      ],
+    });
+  };
 
   return (
     <Screen padded={false} keyboardAvoiding>
-      <View style={styles.header}>
-        <BackButton onPress={() => navigation.goBack()} />
-        <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>Edit lines</Text>
-        <HeaderAction icon={reprocessing ? undefined : 'refresh'} label={reprocessing ? 'Reprocessing…' : 'Reprocess'} onPress={reprocess} disabled={reprocessing} />
-      </View>
+      <NavBar title={material ? 'Edit lines' : undefined} onBack={() => navigation.goBack()} right={<HeaderAction label={reprocessing ? 'Reprocessing…' : 'Reprocess'} onPress={reprocess} disabled={reprocessing} />} />
 
-      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 110, gap: 12 }}>
-        <View>
-          <Text style={{ fontFamily: fonts.heavy, fontSize: 22, letterSpacing: -0.4, color: theme.text }}>{formatScriptTitle(project.title)}</Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
-            Fix names, edit text, reorder, merge or split, and choose who speaks each line. {dialogueCount} spoken line{dialogueCount === 1 ? '' : 's'}.
-          </Text>
-          <View style={[styles.legend, { backgroundColor: theme.surfaceAlt }]}>
-            <Text style={[styles.legendText, { color: theme.muted }]}>Every line can hold three things, edited independently:</Text>
-            <Text style={[styles.legendText, { color: theme.muted }]}><Text style={{ fontFamily: fonts.bold, color: theme.text }}>Dialogue</Text> — the spoken line; performed during rehearsal.</Text>
-            <Text style={[styles.legendText, { color: theme.muted }]}><Text style={{ fontFamily: fonts.bold, color: theme.text }}>Action</Text> — a stage direction; not spoken, but used as context for the AI's emotion.</Text>
-            <Text style={[styles.legendText, { color: theme.muted }]}><Text style={{ fontFamily: fonts.bold, color: theme.text }}>Note</Text> — a personal reminder; not spoken.</Text>
-          </View>
+      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: material ? 180 : 150, gap: 16 }}>
+        {/* Title, count, character chips (Android: Material review, 14; iOS:
+            design review v7, 14, which names the page first). */}
+        <View style={{ gap: material ? 12 : 4 }}>
+          {material ? null : <Text style={[typo.headline, { color: theme.text }]} accessibilityRole="header">Edit lines</Text>}
+          <Text style={[material ? md.headline : typo.section, { color: theme.text, marginTop: material ? 0 : 8 }]} accessibilityRole={material ? 'header' : undefined}>{formatScriptTitle(project.title)}</Text>
+          {material ? (
+            <Text style={[md.body, { color: theme.muted, marginTop: 12 }]}>{dialogueCount} spoken line{dialogueCount === 1 ? '' : 's'}</Text>
+          ) : (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text style={[typo.body, { flex: 1, color: theme.muted }]}>{dialogueCount} spoken line{dialogueCount === 1 ? '' : 's'}</Text>
+              <IconButton icon="info" label="About editing lines" color={theme.muted} onPress={legend} />
+            </View>
+          )}
+          {speakers.length > 1 || showActionsToggle ? (
+            <ChipRow style={!material && { marginTop: 4 }}>
+              {speakers.length > 1 ? <MdChip label={`All ${lines.length}`} selected={!filter} onPress={() => setFilter('')} /> : null}
+              {speakers.length > 1 ? speakers.map((s) => <MdChip key={s} label={`${nameCase(s)} ${counts.get(s) ?? 0}`} selected={filter === s} onPress={() => setFilter(s)} />) : null}
+              {showActionsToggle ? <MdChip check label="Actions" selected={showActions} onPress={toggleActions} accessibilityLabel={`Show actions, ${showActions ? 'on' : 'off'}`} /> : null}
+            </ChipRow>
+          ) : null}
+          {!showActions && hiddenActions > 0 ? (
+            <Text style={[typo.small, { color: theme.muted, marginTop: material ? 0 : 8 }]}>
+              {hiddenActions} action-only {hiddenActions === 1 ? 'line is' : 'lines are'} hidden. Line numbers keep their original positions, and nothing has been removed from the script.
+            </Text>
+          ) : null}
         </View>
-
-        {speakers.length > 1 || showActionsToggle ? (
-          <View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <Text style={[styles.fieldLabel, { color: theme.muted, marginBottom: 0 }]}>{speakers.length > 1 ? 'FILTER BY CHARACTER' : 'VIEW'}</Text>
-              {filter ? link('Clear', () => setFilter('')) : null}
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {speakers.length > 1 ? <Chip on={!filter} label="All" count={lines.length} onPress={() => setFilter('')} /> : null}
-              {speakers.length > 1 ? speakers.map((s) => <Chip key={s} on={filter === s} label={s} count={counts.get(s) ?? 0} onPress={() => setFilter(s)} />) : null}
-              {showActionsToggle ? <Chip on={false} muted={!showActions} label="Actions" count={showActions ? 'On' : 'Off'} onPress={toggleActions} /> : null}
-            </View>
-            {!showActions && hiddenActions > 0 ? (
-              <Text style={{ fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, color: theme.muted, marginTop: 8 }}>
-                {hiddenActions} action-only {hiddenActions === 1 ? 'line is' : 'lines are'} hidden. Line numbers keep their original positions, and nothing has been removed from the script.
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
 
         {visible.map(({ line, index: i }) => {
           const low = typeof line.confidence === 'number' && line.confidence < LOW_CONFIDENCE;
           const isLast = i === lines.length - 1;
-          return (
-            <View key={line.clientId} style={[styles.card, { backgroundColor: theme.surface, borderColor: low ? theme.warningFill : theme.border }]}>
-              {low ? <Text style={{ fontFamily: fonts.semibold, fontSize: 11.5, color: theme.warning, marginBottom: 8 }}>⚠ Low parser confidence — please double-check this line.</Text> : null}
-              <TextInput
-                value={line.speaker}
-                onChangeText={(v) => update(line.clientId, { speaker: v })}
-                placeholder="Character name"
-                placeholderTextColor={theme.muted}
-                autoCapitalize="characters"
-                accessibilityLabel={`Character for line ${i + 1}`}
-                style={box({ fontFamily: fonts.bold, fontSize: 13.5, marginBottom: 8 })}
-              />
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                <View style={[styles.seg, { backgroundColor: theme.surfaceAlt }]}>
-                  {([['auto', 'Auto'], ['user', 'Me'], ['ai', 'AI']] as const).map(([k, label]) => {
-                    const on = k === 'auto' ? !line.role : line.role === k;
-                    return (
-                      <TouchableOpacity activeOpacity={PRESS_OPACITY} hitSlop={7} key={k} onPress={() => update(line.clientId, { role: k === 'auto' ? undefined : k })} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.segItem, on && { backgroundColor: theme.surface }]}>
-                        <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: on ? theme.text : theme.muted }}>{label}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginLeft: 'auto' }}>#{i + 1}</Text>
-                <IconBtn icon="up" a11y="Move up" disabled={i === 0 || isFiltered} onPress={() => move(i, -1)} />
-                <IconBtn icon="down" a11y="Move down" disabled={isLast || isFiltered} onPress={() => move(i, 1)} />
-                <IconBtn icon="close" a11y="Delete line" onPress={() => remove(i)} />
+          const extras = [!line.showNote ? 'Note' : null, !line.showPerformance ? 'Performance' : null, 'More options'].filter(Boolean).join(' · ');
+          // iOS: white fields on the line's neutral card.
+          const fieldBg = material ? undefined : theme.surfaceAlt;
+          const fields = (
+            <>
+              {low ? <Text style={[typo.body, { color: theme.warning }]}>Low parser confidence. Please double-check this line.</Text> : null}
+              <Field label="Character" labelBg={fieldBg} value={line.speaker} onChangeText={(v) => update(line.clientId, { speaker: v })} placeholder="Character name" autoCapitalize="characters" />
+              <View style={{ gap: material ? 8 : 6 }}>
+                <Text style={material ? [md.rowTitle, { color: theme.text }] : [styles.iosLabel, { color: theme.text }]}>Speaker</Text>
+                <ChipRow>
+                  {([['auto', 'Auto'], ['user', 'Me'], ['ai', 'AI']] as const).map(([k, label]) => (
+                    <MdChip key={k} label={label} selected={k === 'auto' ? !line.role : line.role === k} onPress={() => update(line.clientId, { role: k === 'auto' ? undefined : k })} />
+                  ))}
+                </ChipRow>
               </View>
-
-              {fieldLabel('DIALOGUE')}
-              <TextInput
-                value={line.dialogue}
-                onChangeText={(v) => update(line.clientId, { dialogue: v })}
-                onSelectionChange={(e) => { selections.current[line.clientId] = e.nativeEvent.selection.start; }}
-                placeholder="Spoken line…"
-                placeholderTextColor={theme.muted}
-                multiline
-                accessibilityLabel={`Dialogue for line ${i + 1}`}
-                style={box({ minHeight: 44 })}
-              />
-
+              <Field label="Dialogue" labelBg={fieldBg} value={line.dialogue} onChangeText={(v) => update(line.clientId, { dialogue: v })} onSelectionChange={(e) => { selections.current[line.clientId] = e.nativeEvent.selection.start; }} placeholder="Spoken line…" autoCapitalize="sentences" multiline />
               {line.showAction && showActions ? (
-                <View style={{ marginTop: 10 }}>
-                  {fieldLabel('ACTION')}
-                  <TextInput value={line.action} onChangeText={(v) => update(line.clientId, { action: v })} placeholder="Stage direction…" placeholderTextColor={theme.muted} multiline style={box({ fontStyle: 'italic', color: theme.muted })} />
-                  <Text style={[styles.help, { color: theme.muted }]}>Stage direction — not spoken. Used as context to shape the AI's emotional delivery.</Text>
+                <View>
+                  <Field label="Action" labelBg={fieldBg} value={line.action} onChangeText={(v) => update(line.clientId, { action: v })} placeholder="Stage direction…" autoCapitalize="sentences" multiline />
+                  <Text style={[typo.small, { color: theme.muted, marginTop: 4, paddingHorizontal: material ? 16 : 0 }]}>Not spoken. Used as context to shape the AI's emotional delivery.</Text>
                 </View>
               ) : null}
-
               {line.showNote ? (
-                <View style={{ marginTop: 10 }}>
-                  {fieldLabel('NOTE')}
-                  <TextInput value={line.note} onChangeText={(v) => update(line.clientId, { note: v })} placeholder="Note to self…" placeholderTextColor={theme.muted} multiline style={box({ color: theme.muted })} />
-                  <Text style={[styles.help, { color: theme.muted }]}>Personal reminder for you — not spoken and not part of the performance.</Text>
+                <View>
+                  <Field label="Note" labelBg={fieldBg} value={line.note} onChangeText={(v) => update(line.clientId, { note: v })} placeholder="Note to self…" autoCapitalize="sentences" multiline />
+                  <Text style={[typo.small, { color: theme.muted, marginTop: 4, paddingHorizontal: material ? 16 : 0 }]}>A reminder for you. Not spoken.</Text>
                 </View>
               ) : null}
-
               {line.showPerformance ? (
-                <View style={{ marginTop: 10, gap: 8 }}>
-                  {fieldLabel('PERFORMANCE')}
-                  <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setEmotionFor(line.clientId)} accessibilityRole="button" style={[styles.input, { borderColor: theme.border, backgroundColor: theme.bg, justifyContent: 'center' }]}>
-                    <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: line.emotion ? theme.text : theme.muted }}>
-                      {line.emotion ? (EMOTIONS.includes(line.emotion) ? cap(line.emotion) : `Legacy: ${line.emotion}`) : 'Select emotion'}
-                    </Text>
-                  </TouchableOpacity>
-                  {/* ponytail: −/+ in 5% steps stands in for the web's range slider. */}
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>Intensity</Text>
-                    <IconBtn icon="minus" a11y="Less intense" onPress={() => update(line.clientId, { intensity: Math.max(0, Math.round(((line.intensity ?? 0.5) - 0.05) * 100) / 100) })} />
-                    <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: theme.surfaceAlt, overflow: 'hidden' }}>
+                <View style={{ gap: 12 }}>
+                  <Text style={material ? [md.rowTitle, { color: theme.text }] : [styles.iosLabel, { color: theme.text }]}>Performance</Text>
+                  <ListRow title={line.emotion ? (EMOTIONS.includes(line.emotion) ? cap(line.emotion) : `Legacy: ${line.emotion}`) : 'Select emotion'} subtitle="Emotion" trailing="chevron" onPress={() => setEmotionFor(line.clientId)} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Text style={[typo.body, { color: theme.muted, marginRight: 4 }]}>Intensity</Text>
+                    <IconButton icon="minus" label="Less intense" onPress={() => update(line.clientId, { intensity: Math.max(0, Math.round(((line.intensity ?? 0.5) - 0.05) * 100) / 100) })} />
+                    <View style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: material ? theme.surfaceAlt : theme.divider, overflow: 'hidden' }}>
                       <View style={{ width: `${(line.intensity ?? 0.5) * 100}%`, height: '100%', backgroundColor: theme.accent }} />
                     </View>
-                    <IconBtn icon="plus" a11y="More intense" onPress={() => update(line.clientId, { intensity: Math.min(1, Math.round(((line.intensity ?? 0.5) + 0.05) * 100) / 100) })} />
-                    <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted, width: 36, textAlign: 'right' }}>{Math.round((line.intensity ?? 0.5) * 100)}%</Text>
+                    <IconButton icon="plus" label="More intense" onPress={() => update(line.clientId, { intensity: Math.min(1, Math.round(((line.intensity ?? 0.5) + 0.05) * 100) / 100) })} />
+                    <Text style={[typo.label, { color: theme.muted, width: 40, textAlign: 'right', fontVariant: material ? undefined : ['tabular-nums'] }]}>{Math.round((line.intensity ?? 0.5) * 100)}%</Text>
                   </View>
-                  <TextInput value={line.deliveryNote} onChangeText={(v) => update(line.clientId, { deliveryNote: v })} placeholder="Delivery note — how to read it (subtext, beat)…" placeholderTextColor={theme.muted} multiline style={box({ color: theme.muted })} />
-                  <Text style={[styles.help, { color: theme.muted }]}>Shapes the AI's delivery. Not spoken. Voice settings are chosen automatically from emotion + intensity.</Text>
+                  <Field label="Delivery note" labelBg={fieldBg} value={line.deliveryNote} onChangeText={(v) => update(line.clientId, { deliveryNote: v })} placeholder="How to read it (subtext, beat)…" autoCapitalize="sentences" multiline />
                 </View>
               ) : null}
-
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, marginTop: 8 }}>
-                {!line.showAction && showActions ? link('+ Action', () => update(line.clientId, { showAction: true })) : null}
-                {!line.showNote ? link('+ Note', () => update(line.clientId, { showNote: true })) : null}
-                {!line.showPerformance ? link('+ Performance', () => update(line.clientId, { showPerformance: true })) : null}
-                {link('Split', () => split(line.clientId))}
-                {link('Merge ↓', () => mergeDown(i), isLast || isFiltered)}
-                {link('Add line ↓', () => addAfter(i))}
+            </>
+          );
+          // Android: a "Line N" header strip with the line's menu, outlined
+          // fields on the page, and Note · Performance · More options on one row.
+          if (material) {
+            return (
+              <View key={line.clientId} style={{ gap: 12 }}>
+                <View style={[styles.mdLineHead, { backgroundColor: theme.surfaceAlt }]}>
+                  <Text style={[md.section, { flex: 1, color: theme.text }]}>Line {i + 1}</Text>
+                  <IconButton icon="more" label={`Actions for line ${i + 1}`} onPress={() => lineMenu(i)} />
+                </View>
+                {fields}
+                <ListRow title={extras} trailing="chevron" onPress={() => moreMenu(i)} />
               </View>
+            );
+          }
+          // iOS: each line on a neutral card, reorder and its menu in the
+          // header, then Note · Performance · More options as a link below.
+          const step = (icon: 'arrowUp' | 'arrowDown', label: string, dir: -1 | 1, off: boolean) => (
+            <View style={{ opacity: off ? 0.3 : 1 }} pointerEvents={off ? 'none' : 'auto'}>
+              <IconButton icon={icon} label={label} size={18} color={theme.text} onPress={() => move(i, dir)} />
+            </View>
+          );
+          return (
+            <View key={line.clientId} style={{ gap: 4 }}>
+              <View style={[styles.iosLine, { backgroundColor: theme.surfaceAlt }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: -8, marginTop: -8, marginBottom: -4 }}>
+                  <Text style={[typo.titleMedium, { flex: 1, color: theme.text }]} accessibilityRole="header">Line {i + 1}</Text>
+                  {step('arrowUp', 'Move up', -1, i === 0 || isFiltered)}
+                  {step('arrowDown', 'Move down', 1, isLast || isFiltered)}
+                  <MoreButton label={`Actions for line ${i + 1}`} color={theme.text} onPress={() => lineMenu(i)} />
+                </View>
+                {fields}
+              </View>
+              <TextButton align="left" label={`${extras} ›`} onPress={() => moreMenu(i)} />
             </View>
           );
         })}
 
         {lines.length === 0 ? (
-          <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', padding: 24 }]}>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: theme.text }}>No lines yet</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: theme.muted, marginTop: 4 }}>Add your first line to get started.</Text>
+          <View style={emptyCard}>
+            <Text style={{ ...fonts.semibold, fontSize: 14, color: theme.text }}>No lines yet</Text>
+            <Text style={{ ...fonts.regular, fontSize: 12.5, color: theme.muted, marginTop: 4 }}>Add your first line to get started.</Text>
           </View>
         ) : visible.length === 0 && !filter && !showActions ? (
-          <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', padding: 24 }]}>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: theme.text }}>Every line here is an action</Text>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 12.5, color: theme.muted, marginTop: 4, textAlign: 'center' }}>Nothing has been removed — turn actions back on to see them.</Text>
+          <View style={emptyCard}>
+            <Text style={{ ...fonts.semibold, fontSize: 14, color: theme.text }}>Every line here is an action</Text>
+            <Text style={{ ...fonts.regular, fontSize: 12.5, color: theme.muted, marginTop: 4, textAlign: 'center' }}>Nothing has been removed — turn actions back on to see them.</Text>
             {link('Show actions', toggleActions)}
           </View>
         ) : visible.length === 0 && filter ? (
-          <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', padding: 24 }]}>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 14, color: theme.text }}>No lines for {filter}</Text>
+          <View style={emptyCard}>
+            <Text style={{ ...fonts.semibold, fontSize: 14, color: theme.text }}>No lines for {filter}</Text>
             {link('Show all lines', () => setFilter(''))}
           </View>
         ) : null}
 
-        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => mutate((d) => { d.push(newLine(filter)); return d; })} accessibilityRole="button" style={[styles.addLine, { borderColor: theme.borderStrong }]}>
-          <Text style={{ fontFamily: fonts.semibold, fontSize: 13.5, color: theme.muted }}>+ Add a line{filter ? ` for ${filter}` : ''}</Text>
-        </TouchableOpacity>
+        <OutlineButton icon="plus" label={`Add a line${filter ? ` for ${nameCase(filter)}` : ''}`} onPress={() => mutate((d) => { d.push(newLine(filter)); return d; })} />
       </ScrollView>
 
-      <View style={[styles.saveBar, { backgroundColor: theme.surface, borderTopColor: theme.border, paddingBottom: insets.bottom + 10 }]}>
-        <Text numberOfLines={1} style={{ flex: 1, fontFamily: fonts.regular, fontSize: 12, color: theme.muted }}>{dirty ? 'Unsaved changes' : 'All changes saved'}</Text>
-        <OutlineButton small label="Cancel" onPress={() => navigation.goBack()} />
-        <GradientButton small label={saving ? 'Saving…' : 'Save lines'} disabled={saving || !dirty} onPress={() => void save()} style={{ opacity: saving || !dirty ? 0.6 : 1 }} />
+      {material ? (
+        // Android: the save state above full-size Cancel / Save lines.
+        <View style={[styles.mdSaveBar, { backgroundColor: theme.bg, paddingBottom: insets.bottom + 12 }]}>
+          <Text numberOfLines={1} style={[md.body, { color: theme.muted }]}>{dirty ? 'Unsaved changes' : 'All changes saved'}</Text>
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            <OutlineButton flex label="Cancel" onPress={() => navigation.goBack()} style={{ flex: 0.8 }} />
+            <GradientButton label={saving ? 'Saving…' : 'Save lines'} disabled={saving || !dirty} onPress={() => void save()} style={{ flex: 1.2 }} />
+          </View>
+        </View>
+      ) : (
+      // iOS: the save state over a Cancel link, Save lines beside them.
+      <View style={[styles.iosSaveBar, { backgroundColor: theme.bg, borderTopColor: theme.divider, paddingBottom: insets.bottom + 8 }]}>
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={1} style={[typo.small, { color: theme.muted }]}>{dirty ? 'Unsaved changes' : 'All changes saved'}</Text>
+          <TextButton align="left" label="Cancel" onPress={() => navigation.goBack()} />
+        </View>
+        <GradientButton label={saving ? 'Saving…' : 'Save lines'} disabled={saving || !dirty} onPress={() => void save()} style={{ minWidth: 150 }} />
       </View>
+      )}
+
+      <PickerSheet
+        open={!!sheet}
+        title={sheet?.title ?? ''}
+        options={(sheet?.items ?? []).map((it, n) => ({ value: String(n), label: it.label }))}
+        onPick={(n) => sheet?.items[Number(n)]?.run()}
+        onClose={() => setSheet(null)}
+      />
 
       <PickerSheet
         open={!!emotionFor}
@@ -511,38 +548,11 @@ export default function ScriptEditorScreen({ navigation, route }: Props) {
   );
 }
 
-function Chip({ on, label, count, onPress, muted }: { on: boolean; label: string; count: number | string; onPress: () => void; muted?: boolean }) {
-  const { theme } = useTheme();
-  return (
-    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: on }} style={[styles.chip, { backgroundColor: on ? theme.accent : muted ? theme.surfaceAlt : theme.surface, borderColor: on ? theme.accent : theme.border }]}>
-      <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: on ? palette.white : muted ? theme.muted : theme.text }}>
-        {label} <Text style={{ opacity: 0.6 }}>{count}</Text>
-      </Text>
-    </TouchableOpacity>
-  );
-}
-
-function IconBtn({ icon, a11y, onPress, disabled }: { icon: IconName; a11y: string; onPress: () => void; disabled?: boolean }) {
-  const { theme } = useTheme();
-  return (
-    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={a11y} hitSlop={6} style={[styles.iconBtn, { borderColor: theme.border, opacity: disabled ? 0.3 : 1 }]}>
-      <Icon name={icon} size={14} color={theme.muted} />
-    </TouchableOpacity>
-  );
-}
-
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 8 },
-  legend: { borderRadius: 10, padding: 12, marginTop: 10, gap: 3 },
-  legendText: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 },
   card: { borderWidth: 1, borderRadius: radii.card, padding: 14 },
-  fieldLabel: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.8, marginBottom: 4 },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, minHeight: 40, fontFamily: fonts.regular, fontSize: 14 },
-  help: { fontFamily: fonts.regular, fontSize: 11.5, lineHeight: 16, marginTop: 4 },
-  seg: { flexDirection: 'row', borderRadius: 8, padding: 2 },
-  segItem: { paddingHorizontal: 12, minHeight: 30, justifyContent: 'center', borderRadius: 6 },
-  iconBtn: { width: 30, height: 30, borderRadius: 7, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  chip: { ...controlChip, borderWidth: 1 },
-  addLine: { borderWidth: 2, borderStyle: 'dashed', borderRadius: radii.card, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
-  saveBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 10, borderTopWidth: 1 },
+  mdLineHead: { flexDirection: 'row', alignItems: 'center', minHeight: 48, borderRadius: 12, paddingLeft: 16, paddingRight: 4 },
+  mdSaveBar: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 12, paddingHorizontal: 20, paddingTop: 12 },
+  iosSaveBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  iosLine: { borderRadius: radii.card, padding: 14, gap: 14 },
+  iosLabel: { ...fonts.semibold, fontSize: 13, lineHeight: 18 },
 });

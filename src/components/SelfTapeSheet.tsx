@@ -7,6 +7,7 @@ import { useTheme } from '../ThemeContext';
 import { Projects, Tts, Voices } from '../api';
 import { buildPrepLines } from '../lib/rehearsal';
 import { isSpokenDialogue } from '../lib/format';
+import { useOnForeground } from '../lib/permissions';
 import { fonts, radii, PRESS_OPACITY } from '../theme';
 
 const COUNTDOWNS = [
@@ -34,7 +35,9 @@ export default function SelfTapeSheet({
   const insets = useSafeAreaInsets();
   const [countdown, setCountdown] = useState(3);
   const [cleared, setCleared] = useState(false);
-  const [perm] = useCameraPermissions();
+  const [perm, , getPerm] = useCameraPermissions();
+  // Back from Settings with the camera turned on: the preview shows now.
+  useOnForeground(() => { void getPerm(); });
   const [live, setLive] = useState(false);
   // Set on Start: the preview camera is released before the Studio opens its
   // own. On Android a camera view's teardown unbinds every camera in the app,
@@ -75,8 +78,8 @@ export default function SelfTapeSheet({
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.4)' }} activeOpacity={1} onPress={onClose} accessibilityLabel="Close" />
       <View style={[styles.sheet, { backgroundColor: theme.surface, paddingBottom: insets.bottom + 16 }]}>
-        <Text style={{ fontFamily: fonts.heavy, fontSize: 19, color: theme.text }}>Self tape</Text>
-        <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
+        <Text style={{ ...fonts.heavy, fontSize: 19, color: theme.text }}>Self tape</Text>
+        <Text style={{ ...fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 4 }}>
           Check your framing, then choose how long you want before recording starts.
         </Text>
 
@@ -86,7 +89,7 @@ export default function SelfTapeSheet({
             <CameraView style={StyleSheet.absoluteFill} facing="front" mirror onCameraReady={() => setLive(true)} />
           ) : null}
           {!live ? (
-            <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, textAlign: 'center', paddingHorizontal: 24 }}>
+            <Text style={{ ...fonts.regular, fontSize: 13, color: theme.muted, textAlign: 'center', paddingHorizontal: 24 }}>
               {!cleared
                 ? 'Getting your scene ready…'
                 : perm?.granted
@@ -96,7 +99,7 @@ export default function SelfTapeSheet({
           ) : null}
         </View>
 
-        <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted, marginTop: 18, marginBottom: 8 }}>Count me in</Text>
+        <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.muted, marginTop: 18, marginBottom: 8 }}>Count me in</Text>
         <View style={[styles.segment, { backgroundColor: theme.surfaceAlt }]}>
           {COUNTDOWNS.map((c) => {
             const on = c.value === countdown;
@@ -108,7 +111,7 @@ export default function SelfTapeSheet({
                 accessibilityState={{ selected: on }}
                 style={[styles.segItem, on && { backgroundColor: theme.surface, shadowColor: theme.shadow, shadowOpacity: 1, shadowRadius: 2, elevation: 1 }]}
               >
-                <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: on ? theme.text : theme.muted }}>{c.label}</Text>
+                <Text style={{ ...fonts.semibold, fontSize: 12.5, color: on ? theme.text : theme.muted }}>{c.label}</Text>
               </TouchableOpacity>
             );
           })}

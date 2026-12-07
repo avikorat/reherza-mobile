@@ -33,7 +33,7 @@ export default function LegalScreen({ navigation, route }: Props) {
       <Screen>
         <View style={styles.fallback}>
           <Icon name="doc" size={32} color={theme.muted} />
-          <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>
+          <Text style={{ ...fonts.bold, fontSize: 15, color: theme.text }}>
             Document not found
           </Text>
           <OutlineButton label="Go back" small onPress={() => navigation.goBack()} />
@@ -104,7 +104,7 @@ function Reader({ doc, onBack, onOpenDoc }: { doc: LegalDocument; onBack: () => 
           <Text style={[styles.docTitle, { color: theme.text }]} numberOfLines={1}>
             {doc.title}
           </Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 11, color: theme.muted }}>
+          <Text style={{ ...fonts.regular, fontSize: 11, color: theme.muted }}>
             Version {doc.version}
           </Text>
         </View>
@@ -114,10 +114,10 @@ function Reader({ doc, onBack, onOpenDoc }: { doc: LegalDocument; onBack: () => 
       {failed ? (
         <View style={styles.fallback}>
           <Icon name="wifiOff" size={32} color={theme.muted} />
-          <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: theme.text }}>
+          <Text style={{ ...fonts.bold, fontSize: 15, color: theme.text }}>
             Couldn't load this document
           </Text>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 20, color: theme.muted, textAlign: 'center' }}>
+          <Text style={{ ...fonts.regular, fontSize: 13, lineHeight: 20, color: theme.muted, textAlign: 'center' }}>
             Reherza reads the current version from reherza.com, so this needs a
             connection. Check your network and try again.
           </Text>
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     gap: 12, paddingHorizontal: 24, paddingVertical: 8,
   },
-  docTitle: { fontFamily: fonts.bold, fontSize: 15, letterSpacing: -0.2 },
+  docTitle: { ...fonts.bold, fontSize: 15, letterSpacing: -0.2 },
   fallback: {
     flex: 1, alignItems: 'center', justifyContent: 'center',
     paddingHorizontal: 40, gap: 10,

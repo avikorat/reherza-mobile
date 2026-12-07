@@ -19,6 +19,14 @@
 // 4. The "rec" dot in the logo is RED and is not part of the blue UI palette.
 //    It reads as a recording light. It never means "error".
 
+import { Platform } from 'react-native';
+
+// Android follows the Material 3 design review (Android Comparison Review,
+// draft v2): Roboto, Material colour roles, filled/outlined stadium buttons,
+// outlined fields, list rows and a navigation bar. iOS keeps design spec v5.
+// Components read this to draw their platform's version.
+export const material = Platform.OS === 'android';
+
 // ── PALETTE ────────────────────────────────────────────────────────────────
 // Raw brand colours — the only "invented" values. Everything else aliases one.
 const palette = {
@@ -56,6 +64,9 @@ const palette = {
   inkSurface: '#111B32',  // Dark Surface: dark cards and bars
   page: '#F3F8FB',        // Secondary Light: the light page behind white cards
   highlight: '#EAF2FF',   // Highlight Blue: selected states, tinted buttons
+  neutral: '#F3F4F5',     // v7 neutral surfaces (iOS)
+  mint: '#E1F2EB',        // v7 functional tints (iOS)
+  sand: '#F8EBDD',
   gradientFrom: '#2367EA',
   gradientTo: '#07B3D5',
 } as const;
@@ -95,7 +106,7 @@ export const radii = {
   tile: 10,     // --radius-lg
   cardSm: 12,
   card: 16,     // rounded-2xl — Card, the default surface
-  button: 10,   // design spec v5: primary, secondary and sign-in buttons
+  button: material ? 10 : 13, // primary, secondary and sign-in buttons (iOS: v7)
   pill: 999,    // rounded-full — the Dashboard's primary CTAs
 } as const;
 
@@ -130,12 +141,70 @@ export const controlChip = { ...controlPill, paddingHorizontal: buttonSpacing.pa
 // There is deliberately no display/serif face — the web dropped its second
 // typeface for the same reason, and a `serif` slot here would only tempt one
 // back in.
-export const fonts = {
-  regular: 'Manrope_400Regular',
-  medium: 'Manrope_500Medium',
-  semibold: 'Manrope_600SemiBold',
-  bold: 'Manrope_700Bold',
-  heavy: 'Manrope_800ExtraBold',
+//
+// Android: Roboto, Material's typeface (MaterialTheme.typography), in the three
+// weights the Material scale uses; semibold and heavy map onto them.
+//
+// iOS (design review v7): SF Pro through the system font, weight carrying the
+// hierarchy. Each entry is a style to spread: `{ ...fonts.semibold, fontSize }`.
+const sf = <W extends '400' | '500' | '600' | '700' | '800'>(fontWeight: W) => ({ fontFamily: 'System', fontWeight }) as const;
+export const fonts = material
+  ? {
+      regular: { fontFamily: 'Roboto_400Regular' },
+      medium: { fontFamily: 'Roboto_500Medium' },
+      semibold: { fontFamily: 'Roboto_500Medium' },
+      bold: { fontFamily: 'Roboto_700Bold' },
+      heavy: { fontFamily: 'Roboto_700Bold' },
+    } as const
+  : { regular: sf('400'), medium: sf('500'), semibold: sf('600'), bold: sf('700'), heavy: sf('800') } as const;
+
+// The Material 3 type scale for Android screens (design review, "Typography"):
+// headlineMedium 28, titleLarge 22, titleMedium 16, bodyLarge 16,
+// bodyMedium 14, labelLarge 14, bodySmall 12.
+export const md = {
+  headline: { ...fonts.bold, fontSize: 28, lineHeight: 36 },
+  titleLarge: { ...fonts.bold, fontSize: 22, lineHeight: 28 },
+  appBar: { ...fonts.medium, fontSize: 22, lineHeight: 28 },
+  section: { ...fonts.medium, fontSize: 20, lineHeight: 26 },
+  titleMedium: { ...fonts.bold, fontSize: 16, lineHeight: 24 },
+  rowTitle: { ...fonts.medium, fontSize: 16, lineHeight: 22 },
+  bodyLarge: { ...fonts.regular, fontSize: 16, lineHeight: 24 },
+  body: { ...fonts.regular, fontSize: 14, lineHeight: 20 },
+  label: { ...fonts.medium, fontSize: 14, lineHeight: 20 },
+  small: { ...fonts.regular, fontSize: 12, lineHeight: 16 },
+} as const;
+
+// iOS type scale (design review v7, "Typography & text hierarchy"): the
+// system text styles at the default Dynamic Type size.
+const iosType = {
+  largeTitle: { ...fonts.bold, fontSize: 34, lineHeight: 41 },  // tab pages
+  headline: { ...fonts.bold, fontSize: 28, lineHeight: 34 },    // page heading
+  titleLarge: { ...fonts.bold, fontSize: 22, lineHeight: 28 },
+  appBar: { ...fonts.semibold, fontSize: 17, lineHeight: 22 },
+  section: { ...fonts.semibold, fontSize: 20, lineHeight: 25 },
+  titleMedium: { ...fonts.semibold, fontSize: 17, lineHeight: 22 },
+  rowTitle: { ...fonts.semibold, fontSize: 17, lineHeight: 22 },
+  bodyLarge: { ...fonts.regular, fontSize: 17, lineHeight: 22 },
+  body: { ...fonts.regular, fontSize: 15, lineHeight: 20 },
+  label: { ...fonts.semibold, fontSize: 15, lineHeight: 20 },
+  small: { ...fonts.regular, fontSize: 13, lineHeight: 18 },
+} as const;
+
+/** The type scale for screens laid out the same on both platforms: Material's
+ *  on Android (`md`), the iOS text styles on iOS. */
+export const typo: Record<keyof typeof iosType, { fontSize: number; lineHeight: number }> = material ? { ...md, largeTitle: md.headline } : iosType;
+
+
+// Material shape and size tokens (design review, "Buttons and fields").
+export const mdShape = {
+  field: 4,        // outlined text field: extra-small
+  chip: 8,         // chips and segmented buttons: small
+  card: 16,        // cards, tiles and containers (the review's mockups)
+  stadium: 999,    // buttons, search bar, navigation indicator
+  buttonHeight: 52,
+  buttonSmall: 40,
+  fieldHeight: 56,
+  appBar: 64,
 } as const;
 
 // ── Shadows ────────────────────────────────────────────────────────────────
@@ -174,6 +243,8 @@ export interface Theme {
 
   /** Brand blue — the only colour that means "interactive". */
   accent: string;
+  /** A check or label on a solid accent fill (Material's onPrimary). */
+  onAccent: string;
   /** Brand cyan, readable step. Secondary actions, the AI scene partner. */
   accent2: string;
   /** Brand cyan, fill step. Tints and decorative fills only — never text. */
@@ -227,6 +298,7 @@ const light: Theme = {
   muted: palette.slate500,
 
   accent: palette.blue,
+  onAccent: palette.white,
   accent2: palette.cyanText,
   accent2Fill: palette.cyan,
   accentBg: 'rgba(37,99,255,0.10)',   // primary/10
@@ -272,6 +344,7 @@ const stage: Theme = {
   muted: stageSurfaces.onDarkSubtle,
 
   accent: '#60A5FA',                  // blue-400 — blue-600 is too dark on slate-900
+  onAccent: palette.white,
   accent2: palette.cyanBright,
   accent2Fill: palette.cyan,
   accentBg: 'rgba(96,165,250,0.14)',
@@ -303,6 +376,61 @@ const stage: Theme = {
   shadow: 'rgba(0,0,0,0.5)',
 };
 
-export const themes: Record<ThemeMode, Theme> = { light, stage };
+// Android: the review's Material roles. Light: primary #254FC2, surface white,
+// surfaceContainer #F1F3F5, onSurface #0A1020, onSurfaceVariant #475569,
+// primaryContainer #EAF2FF, outline Border Grey #CBD5E1. Dark: matching roles
+// on Primary Dark / Dark Surface (primary tone 80, its container tone 30).
+const lightAndroid: Theme = {
+  ...light,
+  bg: palette.white,
+  surface: palette.white,
+  surfaceAlt: '#F1F3F5',
+  border: palette.slate300,
+  borderStrong: palette.slate400,
+  divider: palette.slate300,
+  muted: palette.slate600,
+  accent: '#254FC2',
+  accentBg: 'rgba(37,79,194,0.10)',
+  accentRing: 'rgba(37,79,194,0.25)',
+  accentSurface: palette.highlight,
+  tabBar: '#F1F3F5',
+};
+const stageAndroid: Theme = {
+  ...stage,
+  bg: palette.ink,
+  surface: palette.ink,
+  surfaceAlt: palette.inkSurface,
+  accent: '#B3C5FF',
+  onAccent: palette.ink,
+  accentBg: 'rgba(179,197,255,0.14)',
+  accentRing: 'rgba(179,197,255,0.30)',
+  accentSurface: '#1C2F5E',
+  tabBar: palette.inkSurface,
+};
+
+// iOS (design review v7, "Minimal modern"): a white canvas, neutral #F3F4F5
+// surfaces, deep navy primary actions (theme.text), the brand blue for links
+// and icons, mint / sand / blue functional tints.
+const lightIOS: Theme = {
+  ...light,
+  bg: palette.white,
+  surface: palette.white,
+  surfaceAlt: palette.neutral,
+  border: palette.slate300,
+  borderStrong: palette.slate300,
+  divider: palette.slate200,
+  successBg: palette.mint,
+  tabBar: palette.neutral,
+};
+const stageIOS: Theme = {
+  ...stage,
+  bg: palette.ink,
+  surface: '#1B2742',
+  surfaceAlt: palette.inkSurface,
+  divider: palette.slate700,
+  tabBar: palette.inkSurface,
+};
+
+export const themes: Record<ThemeMode, Theme> = material ? { light: lightAndroid, stage: stageAndroid } : { light: lightIOS, stage: stageIOS };
 
 export { palette };

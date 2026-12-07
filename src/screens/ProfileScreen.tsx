@@ -1,12 +1,10 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, TextInput, Linking, Platform } from 'react-native';
 import Icon from '../components/Icon';
-import type { IconName } from '../components/icons';
 import { CommonActions, useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
 import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen, { SCREEN_EDGES_TABS } from '../components/Screen';
-import Card from '../components/Card';
 import OutlineButton from '../components/OutlineButton';
 import DiagSheet from '../components/DiagSheet';
 import Onboarding, { useOnboarding } from '../components/Onboarding';
@@ -17,7 +15,10 @@ import { Auth, Feedback } from '../api';
 import { deleteUserData } from '../lib/offline';
 import { cognitoConfigured } from '../lib/cognito';
 import { LEGAL_DOCUMENTS } from '../legal';
-import { fonts, radii, PRESS_OPACITY, controlPill } from '../theme';
+import { fonts, radii, PRESS_OPACITY, controlPill, material, md, typo } from '../theme';
+import { ListRow, Tile } from '../components/Bits';
+import { showMenu } from '../lib/menu';
+import { listRecordings } from '../lib/recordings';
 import type { RootStackParamList, TabParamList } from '../types';
 
 type Props = CompositeScreenProps<
@@ -29,27 +30,30 @@ const DELETE_WORD = 'DELETE';
 const initials = (name?: string) =>
   (name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('') || 'U';
 
-function Row({ label, value, icon, onPress, last, danger }: { label: string; value?: string; icon?: IconName; onPress: () => void; last?: boolean; danger?: boolean }) {
+// Android (Material review, 10): divided ListItems without leading icons,
+// under primary-coloured section labels.
+function Row({ label, value, onPress, danger }: { label: string; value?: string; onPress: () => void; danger?: boolean }) {
   const { theme } = useTheme();
-  return (
-    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={onPress} accessibilityRole="button" accessibilityLabel={value ? `${label}, ${value}` : label} style={[styles.row, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.divider }]}>
-      {icon ? <Icon name={icon} size={20} color={danger ? theme.destructive : theme.accent} /> : null}
-      <Text style={[styles.rowLabel, { color: danger ? theme.destructive : theme.text, flex: 1 }]}>{label}</Text>
-      {value ? <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.muted }}>{value}</Text> : null}
-      {danger ? null : <Icon name="forward" size={16} color={theme.muted} />}
-    </TouchableOpacity>
-  );
+  return <ListRow title={label} value={value} trailing={danger ? undefined : 'chevron'} titleColor={danger ? theme.destructive : undefined} divider={!danger} onPress={onPress} accessibilityLabel={value ? `${label}, ${value}` : label} />;
 }
 
-function Group({ title, children }: { title?: string; children: React.ReactNode }) {
+function Group({ title, footer, children }: { title?: string; footer?: string; children: React.ReactNode }) {
   const { theme } = useTheme();
   return (
-    <View style={{ gap: 8 }}>
-      {title ? <Text style={[styles.groupLabel, { color: theme.muted }]} accessibilityRole="header">{title}</Text> : null}
-      <Card padding={0}>{children}</Card>
+    <View>
+      {title ? <Text style={[md.label, { color: theme.accent, marginBottom: 4 }]} accessibilityRole="header">{title}</Text> : null}
+      {children}
+      {footer ? <Text style={[md.body, { color: theme.muted, marginTop: 12 }]}>{footer}</Text> : null}
     </View>
   );
 }
+
+// What the system's own page for Reherza offers, so the row promises no
+// switch that isn't there. Each permission is still first asked for by the
+// feature that needs it (lib/permissions); this only opens Settings.
+const PERMISSIONS_FOOTER = Platform.OS === 'ios'
+  ? "Manage permissions opens Reherza's page in the Settings app, where you can change access to the microphone, camera, speech recognition and Photos. Each one is listed there only after Reherza has asked for it. If you turn one off, iOS closes Reherza and it starts afresh when you come back."
+  : "Manage permissions opens Reherza's App info page. Tap Permissions there to allow or deny the microphone and camera. Speech recognition uses the microphone permission, so it has no switch of its own. If you turn one off, Android closes Reherza and it starts afresh when you come back.";
 
 // The web's /settings (Profile, Change password, Session, Delete account) plus
 // the account menu's other entries, which on a phone live here.
@@ -64,12 +68,19 @@ export default function ProfileScreen({ navigation }: Props) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [stored, setStored] = useState<number | null>(null);
 
   useFocusEffect(
     useCallback(() => {
       Feedback.eligibility().then((e) => setFeedbackOn(e.enabled)).catch(() => setFeedbackOn(false));
+      // The recordings' size, beside Recording storage.
+      void listRecordings().then((r) => setStored(r.reduce((n, x) => n + x.bytes, 0))).catch(() => {});
     }, [])
   );
+
+  const storage = stored == null ? undefined : `${Math.max(0, stored / 1e6).toFixed(1)} MB`;
+  const openPermissions = () => void Linking.openSettings().catch(() => {});
+  const askDelete = () => { setTyped(''); setDeleteOpen(true); };
 
   const doSignOut = async () => {
     await signOut();
@@ -95,64 +106,100 @@ export default function ProfileScreen({ navigation }: Props) {
 
   return (
     <Screen padded={false} edges={SCREEN_EDGES_TABS} keyboardAvoiding>
+      {/* The title stays put while the settings scroll. Long-press: the app's
+          diagnostics log (for testers), kept across restarts. */}
+      <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 8 }}>
+        <Text onLongPress={() => setDiagOpen(true)} style={[typo.largeTitle, { color: theme.text, paddingTop: material ? 14 : 0 }]} accessibilityRole="header">Settings</Text>
+      </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: tabBarHeight + 24, gap: 20 }}
       >
-        {/* Long-press: the app's diagnostics log (for testers), kept across restarts. */}
-        <Text onLongPress={() => setDiagOpen(true)} style={[styles.h1, { color: theme.text }]} accessibilityRole="header">Settings</Text>
 
-        {/* Design spec v5, screen 10: profile, then grouped sections. */}
-        <Card padding={16} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: theme.accentBg, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 18, color: theme.accent }}>{initials(user?.name)}</Text>
+        {/* The profile on the neutral surface with a tonal avatar, then the
+            grouped settings. */}
+        <View style={[styles.profile, { backgroundColor: theme.surfaceAlt, gap: material ? 16 : 12 }]}>
+          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.accentSurface, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ ...(material ? fonts.medium : fonts.semibold), fontSize: material ? 16 : 17, color: theme.accent }}>{initials(user?.name)}</Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 17, color: theme.text }}>{user?.name}</Text>
-            <Text numberOfLines={1} style={{ fontFamily: fonts.regular, fontSize: 15, color: theme.muted }}>{user?.email}</Text>
+            <Text numberOfLines={1} style={[material ? md.section : typo.rowTitle, { color: theme.text }]}>{user?.name}</Text>
+            <Text numberOfLines={1} style={[material ? md.body : typo.small, { color: theme.muted }]}>{user?.email}</Text>
           </View>
-        </Card>
+        </View>
 
-        <Group title="Account">
-          <Row icon="card" label="Subscription & credits" onPress={() => navigation.navigate('Billing')} last={!cognitoConfigured()} />
-          {cognitoConfigured() ? <Row icon="lock" label="Change password" onPress={() => navigation.navigate('ChangePassword')} last /> : null}
-        </Group>
+        {material ? (
+          <>
+            <Group title="Account">
+              <Row label="Subscription & credits" onPress={() => navigation.navigate('Billing')} />
+              {cognitoConfigured() ? <Row label="Change password" onPress={() => navigation.navigate('ChangePassword')} /> : null}
+            </Group>
 
-        <Group title="Preferences">
-          <Row icon="eye" label="Appearance" value={mode === 'light' ? 'Light' : 'Stage'} onPress={toggle} />
-          <Row icon="phone" label="Recording storage" onPress={() => navigation.navigate('DeviceRecordings')} last />
-        </Group>
+            <Group title="Preferences" footer={PERMISSIONS_FOOTER}>
+              <Row label="Appearance" value={mode === 'light' ? 'Light' : 'Stage'} onPress={toggle} />
+              <Row label="Recording storage" value={storage} onPress={() => navigation.navigate('DeviceRecordings')} />
+              <Row label="Manage permissions" onPress={openPermissions} />
+            </Group>
 
-        <Group title="Help & support">
-          <Row icon="help" label="How it works" onPress={onboarding.reopen} />
-          {feedbackOn ? <Row icon="star" label="Send feedback" onPress={() => navigation.navigate('Feedback', { source: 'manual' })} /> : null}
-          <Row icon="message" label="Contact support" onPress={() => navigation.navigate('Contact')} last />
-        </Group>
+            <Group title="Help & support">
+              <Row label="How it works" onPress={onboarding.reopen} />
+              {feedbackOn ? <Row label="Send feedback" onPress={() => navigation.navigate('Feedback', { source: 'manual' })} /> : null}
+              <Row label="Contact support" onPress={() => navigation.navigate('Contact')} />
+            </Group>
 
-        {/* The documents accepted at signup stay readable afterwards — both
-            stores expect them reachable from inside the app. */}
-        <Group title="Privacy & terms">
-          {LEGAL_DOCUMENTS.map((d, i) => (
-            <Row key={d.id} icon="doc" label={d.title} onPress={() => navigation.navigate('Legal', { docId: d.id })} last={i === LEGAL_DOCUMENTS.length - 1} />
-          ))}
-        </Group>
+            {/* The documents accepted at signup stay readable afterwards — both
+                stores expect them reachable from inside the app. */}
+            <Group title="Privacy & terms">
+              {LEGAL_DOCUMENTS.map((d) => <Row key={d.id} label={d.title} onPress={() => navigation.navigate('Legal', { docId: d.id })} />)}
+            </Group>
 
-        <Group>
-          <Row icon="logout" label="Sign Out" danger onPress={() => void doSignOut()} />
-          {/* Apple 5.1.1(v): account deletion in-app. */}
-          <Row icon="trash" label="Delete account" danger onPress={() => { setTyped(''); setDeleteOpen(true); }} last />
-        </Group>
+            <Group>
+              <Row label="Sign out" danger onPress={() => void doSignOut()} />
+              {/* Apple 5.1.1(v): account deletion in-app. */}
+              <Row label="Delete account" danger onPress={askDelete} />
+            </Group>
+          </>
+        ) : (
+          // iOS (design review v7, 10): Subscription and Support as tiles, then
+          // flat rows grouped as account and preferences, then help and legal.
+          <>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: -8 }}>
+              <Tile icon="doc" label="Subscription" onPress={() => navigation.navigate('Billing')} />
+              <Tile icon="library" label="Support" onPress={() => navigation.navigate('Contact')} />
+            </View>
+            <View>
+              {cognitoConfigured() ? <ListRow title="Change password" trailing="chevron" onPress={() => navigation.navigate('ChangePassword')} /> : null}
+              <ListRow title="Appearance" value={mode === 'light' ? 'Light' : 'Stage'} onPress={toggle} accessibilityLabel={`Appearance, ${mode === 'light' ? 'Light' : 'Stage'}`} />
+              <ListRow title="Recording storage" value={storage} onPress={() => navigation.navigate('DeviceRecordings')} accessibilityLabel={storage ? `Recording storage, ${storage}` : 'Recording storage'} />
+              <ListRow title="Manage permissions" trailing="chevron" onPress={openPermissions} />
+              <Text style={[typo.small, { color: theme.muted, marginTop: 8 }]}>{PERMISSIONS_FOOTER}</Text>
+            </View>
+            <View>
+              <ListRow title="How it works" trailing="chevron" onPress={onboarding.reopen} />
+              {feedbackOn ? <ListRow title="Send feedback" trailing="chevron" onPress={() => navigation.navigate('Feedback', { source: 'manual' })} /> : null}
+              {/* The documents accepted at signup stay readable afterwards — both
+                  stores expect them reachable from inside the app. */}
+              <ListRow title="Privacy & terms" trailing="chevron"
+                onPress={() => showMenu(LEGAL_DOCUMENTS.map((d) => ({ label: d.title, onPress: () => navigation.navigate('Legal', { docId: d.id }) })), 'Privacy & terms')} />
+            </View>
+            <View>
+              <ListRow title="Sign Out" titleColor={theme.destructive} titleBold divider={false} onPress={() => void doSignOut()} />
+              {/* Apple 5.1.1(v): account deletion in-app. */}
+              <ListRow title="Delete account" titleColor={theme.destructive} divider={false} onPress={askDelete} />
+            </View>
+          </>
+        )}
       </ScrollView>
       <DiagSheet open={diagOpen} onClose={() => setDiagOpen(false)} />
 
       <Modal visible={deleteOpen} transparent animationType="fade" onRequestClose={() => setDeleteOpen(false)}>
         <View style={styles.backdrop}>
           <View style={[styles.dialog, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={{ fontFamily: fonts.heavy, fontSize: 18, color: theme.text }}>Delete your account?</Text>
+            <Text style={{ ...fonts.heavy, fontSize: 18, color: theme.text }}>Delete your account?</Text>
             <Text style={[styles.body, { color: theme.muted, marginTop: 6 }]}>
               This action is permanent and cannot be undone. Your profile is anonymised and you'll be signed out immediately. Type{' '}
-              <Text style={{ fontFamily: fonts.bold, color: theme.text }}>{DELETE_WORD}</Text> below to confirm.
+              <Text style={{ ...fonts.bold, color: theme.text }}>{DELETE_WORD}</Text> below to confirm.
             </Text>
             <TextInput
               value={typed}
@@ -172,7 +219,7 @@ export default function ProfileScreen({ navigation }: Props) {
                 accessibilityRole="button"
                 style={[styles.dangerBtn, { backgroundColor: theme.destructive, opacity: typed !== DELETE_WORD || deleting ? 0.5 : 1 }]}
               >
-                <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: '#fff' }}>{deleting ? 'Deleting…' : 'Delete Account'}</Text>
+                <Text style={{ ...fonts.bold, fontSize: 13, color: '#fff' }}>{deleting ? 'Deleting…' : 'Delete Account'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -185,13 +232,10 @@ export default function ProfileScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.bold, fontSize: 34, letterSpacing: -0.6 },
-  body: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 19 },
-  groupLabel: { fontFamily: fonts.regular, fontSize: 15, paddingHorizontal: 4 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, minHeight: 52 },
-  rowLabel: { fontFamily: fonts.regular, fontSize: 17 },
+  profile: { flexDirection: 'row', alignItems: 'center', borderRadius: radii.card, padding: 16 },
+  body: { ...fonts.regular, fontSize: 13, lineHeight: 19 },
   backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', alignItems: 'center', justifyContent: 'center', padding: 20 },
   dialog: { width: '100%', maxWidth: 420, borderRadius: radii.card, borderWidth: 1, padding: 20 },
-  confirmInput: { borderWidth: 1, borderRadius: radii.field, paddingHorizontal: 12, minHeight: 44, fontFamily: fonts.semibold, fontSize: 15, marginTop: 14 },
+  confirmInput: { borderWidth: 1, borderRadius: radii.field, paddingHorizontal: 12, minHeight: 44, ...fonts.semibold, fontSize: 15, marginTop: 14 },
   dangerBtn: { ...controlPill },
 });

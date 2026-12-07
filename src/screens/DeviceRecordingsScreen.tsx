@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Pressable, ActivityIndicator, Alert } from 'react-native';
 import Icon from '../components/Icon';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Sharing from 'expo-sharing';
@@ -8,24 +8,20 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Screen from '../components/Screen';
 import Card from '../components/Card';
 import ScenePlayer from '../components/ScenePlayer';
-import { MoreButton, NavBar } from '../components/Bits';
+import { ListRow, MoreButton, NavBar } from '../components/Bits';
 import { showMenu } from '../lib/menu';
 import { useToast } from '../components/Toast';
 import { useTheme } from '../ThemeContext';
 import { formatScriptTitle } from '../lib/format';
 import { useOffline } from '../lib/offline';
 import { deleteRecording, fileUri, listRecordings, updateRecording, uploadTake, type DeviceRecording } from '../lib/recordings';
-import { fonts, PRESS_OPACITY } from '../theme';
+import { fonts, PRESS_OPACITY, material, md, radii, typo } from '../theme';
 import type { RootStackParamList } from '../types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'DeviceRecordings'>;
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1e6).toFixed(1)} MB`);
-const when = (iso: string) => {
-  const d = new Date(iso);
-  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
-};
 
 function TapePlayer({ uri }: { uri: string }) {
   const player = useVideoPlayer({ uri });
@@ -85,18 +81,82 @@ export default function DeviceRecordingsScreen({ navigation, route }: Props) {
       { label: 'Delete from this phone', destructive: true, onPress: () => remove(r) },
     ]);
 
-  // Design spec v5, screen 05: one grouped list, one play control per row,
-  // and Share / Delete in the row's menu.
+  const countLine = recs ? `${recs.length} ${recs.length === 1 ? 'recording' : 'recordings'}${recs.length ? ` · ${size(total)}` : ''}` : ' ';
+
+  // Android (Material review, 05): ListItem rows, the status and its action in
+  // primary on the third line, play_circle to play, and Share / Delete (with
+  // the deletion's scope spelled out) on the row's long-press menu.
+  if (material) {
+    return (
+      <Screen padded={false}>
+        <NavBar title="Recordings" onBack={() => navigation.goBack()} right={<MoreButton onPress={() => showMenu([{ label: 'About recordings on this phone', onPress: info }])} />} />
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, gap: 8 }}>
+          <Text style={[md.body, { color: theme.muted }]}>{countLine}</Text>
+          {!recs ? (
+            <ActivityIndicator color={theme.accent} style={{ paddingVertical: 24 }} />
+          ) : recs.length === 0 ? (
+            <Card padding={24} style={{ alignItems: 'center', marginTop: 8 }}>
+              <Text style={[md.titleMedium, { color: theme.text }]}>Nothing here yet</Text>
+              <Text style={[md.body, { color: theme.muted, textAlign: 'center', marginTop: 4 }]}>Rehearsals and self-tapes you record will appear here.</Text>
+            </Card>
+          ) : (
+            <View>
+              {recs.map((r) => {
+                const tape = r.kind === 'selftape';
+                const expanded = open === r.id;
+                const title = formatScriptTitle(r.title) || 'Untitled script';
+                const playable = (tape && !!r.file) || (!tape && !!r.clips?.length);
+                const status = tape
+                  ? r.uploaded ? 'Saved to your account' : 'On device only'
+                  : r.offline ? 'Recorded offline · not analyzed' : r.sessionId ? 'Results available' : 'On device only';
+                const action = tape && !r.uploaded && r.projectId && !offline
+                  ? { label: uploading === r.id ? 'Saving…' : 'Save to account', run: () => void upload(r) }
+                  : !tape && r.sessionId && r.projectId && !offline
+                    ? { label: 'View results', run: () => navigation.navigate('SessionResults', { projectId: r.projectId!, sessionId: r.sessionId! }) }
+                    : null;
+                const day = new Date(r.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                return (
+                  <View key={r.id}>
+                    <ListRow
+                      title={title}
+                      subtitle={`${tape ? 'Self-tape' : 'Rehearsal'} · ${clock(r.durationSeconds)} · ${day}`}
+                      extra={
+                        <Pressable onPress={action?.run} disabled={!action || uploading === r.id} hitSlop={{ top: 8, bottom: 8 }} accessibilityRole={action ? 'button' : 'text'} accessibilityLabel={action ? `${status}. ${action.label}` : status}>
+                          <Text style={[md.label, { color: theme.accent }]}>{status}{action ? ` · ${action.label}` : ''}</Text>
+                        </Pressable>
+                      }
+                      trailing={playable ? (expanded ? <Icon name="up" size={24} color={theme.accent} /> : 'play') : undefined}
+                      onPress={playable ? () => setOpen(expanded ? null : r.id) : () => menu(r)}
+                      onLongPress={() => menu(r)}
+                      accessibilityLabel={playable ? `${expanded ? 'Hide' : 'Play'} ${title}` : title}
+                    />
+                    {expanded && tape && r.file ? <TapePlayer uri={fileUri(r, r.file)} /> : null}
+                    {expanded && !tape && r.clips?.length ? (
+                      <View style={{ marginTop: 10 }}>
+                        <ScenePlayer clips={r.clips} sourceOf={(c) => ({ uri: fileUri(r, c.file) })} />
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </ScrollView>
+      </Screen>
+    );
+  }
+
+  // iOS (design review v7, 05): one neutral card per recording, a single play
+  // control, the status and its action under the title, and Share / Delete
+  // (with the deletion's scope spelled out) in the card's menu.
   return (
     <Screen padded={false}>
-      <NavBar onBack={() => navigation.goBack()} backLabel="History" />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, gap: 16 }}>
+      <NavBar onBack={() => navigation.goBack()} />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, gap: 12 }}>
         <View>
-          <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">Recordings</Text>
+          <Text style={[typo.headline, { color: theme.text }]} accessibilityRole="header">Recordings</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ fontFamily: fonts.regular, fontSize: 17, color: theme.muted }}>
-              {recs ? `${recs.length} ${recs.length === 1 ? 'recording' : 'recordings'}${recs.length ? ` · ${size(total)}` : ''}` : ' '}
-            </Text>
+            <Text style={[typo.body, { color: theme.muted, fontVariant: ['tabular-nums'] }]}>{countLine}</Text>
             <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={info} accessibilityRole="button" accessibilityLabel="About recordings on this phone" style={styles.icon44}>
               <Icon name="info" size={22} color={theme.accent} />
             </TouchableOpacity>
@@ -110,69 +170,63 @@ export default function DeviceRecordingsScreen({ navigation, route }: Props) {
             <Text style={[styles.h3, { color: theme.text }]}>Nothing here yet</Text>
             <Text style={[styles.body, { color: theme.muted }]}>Rehearsals and self-tapes you record will appear here.</Text>
           </Card>
-        ) : (
-          <Card padding={0}>
-            {recs.map((r, n) => {
-              const tape = r.kind === 'selftape';
-              const expanded = open === r.id;
-              const title = formatScriptTitle(r.title) || 'Untitled script';
-              const status = tape
-                ? r.uploaded ? 'Also saved to your account' : 'On device only'
-                : r.offline ? 'Recorded offline · not analyzed' : r.sessionId ? 'Results available' : 'On device only';
-              return (
-                <View key={r.id} style={[styles.entry, n > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
-                  <View style={{ flexDirection: 'row', gap: 10 }}>
-                    <Icon name={tape ? 'video' : 'mic'} size={20} color={theme.muted} style={{ marginTop: 2 }} />
-                    <View style={{ flex: 1 }}>
-                      <Text numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 17, color: theme.text }}>{title}</Text>
-                      <Text style={[styles.meta, { color: theme.muted }]}>{tape ? 'Self-tape' : 'Rehearsal'} · {clock(r.durationSeconds)}</Text>
-                      <Text style={[styles.meta, { color: theme.muted }]}>{when(r.createdAt)}</Text>
-                      <Text style={[styles.meta, { color: theme.muted }]}>{status}</Text>
-                      {tape && !r.uploaded && r.projectId && !offline ? (
-                        <TouchableOpacity activeOpacity={PRESS_OPACITY} disabled={uploading === r.id} onPress={() => void upload(r)} accessibilityRole="button" style={styles.link}>
-                          <Text style={[styles.linkText, { color: theme.accent }]}>{uploading === r.id ? 'Saving to your account…' : 'Save to account'}</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {!tape && r.sessionId && r.projectId && !offline ? (
-                        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.navigate('SessionResults', { projectId: r.projectId!, sessionId: r.sessionId! })} accessibilityRole="link" style={styles.link}>
-                          <Text style={[styles.linkText, { color: theme.accent }]}>View results</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'center' }}>
-                      {(tape && r.file) || (!tape && r.clips?.length) ? (
-                        <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setOpen(expanded ? null : r.id)} accessibilityRole="button" accessibilityLabel={expanded ? `Hide ${title}` : `Play ${title}`} style={styles.icon44}>
-                          <Icon name={expanded ? 'up' : 'play'} size={expanded ? 18 : 28} color={theme.accent} />
-                        </TouchableOpacity>
-                      ) : null}
-                      <MoreButton label={`Actions for ${title}`} onPress={() => menu(r)} />
-                    </View>
-                  </View>
-
-                  {expanded && tape && r.file ? <TapePlayer uri={fileUri(r, r.file)} /> : null}
-                  {expanded && !tape && r.clips?.length ? (
-                    <View style={{ marginTop: 10 }}>
-                      <ScenePlayer clips={r.clips} sourceOf={(c) => ({ uri: fileUri(r, c.file) })} />
-                    </View>
+        ) : recs.map((r) => {
+          const tape = r.kind === 'selftape';
+          const expanded = open === r.id;
+          const title = formatScriptTitle(r.title) || 'Untitled script';
+          const playable = (tape && !!r.file) || (!tape && !!r.clips?.length);
+          const status = tape
+            ? r.uploaded ? 'Also saved to your account' : 'On device only'
+            : r.offline ? 'Recorded offline · not analyzed' : r.sessionId ? 'Results available' : 'On device only';
+          const action = tape && !r.uploaded && r.projectId && !offline
+            ? { label: uploading === r.id ? 'Saving to your account…' : 'Save to account', run: () => void upload(r) }
+            : !tape && r.sessionId && r.projectId && !offline
+              ? { label: 'View results', run: () => navigation.navigate('SessionResults', { projectId: r.projectId!, sessionId: r.sessionId! }) }
+              : null;
+          const day = new Date(r.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+          return (
+            <View key={r.id} style={[styles.card, { backgroundColor: theme.surfaceAlt }]}>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <Icon name={tape ? 'video' : 'mic'} size={22} color={theme.text} style={{ marginTop: 1 }} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text numberOfLines={2} style={[typo.rowTitle, { color: theme.text }]}>{title}</Text>
+                  <Text style={[typo.body, { color: theme.muted }]}>{tape ? 'Self-tape' : 'Rehearsal'} · {clock(r.durationSeconds)} · {day}</Text>
+                  <Text style={[typo.small, { color: theme.muted, marginTop: 2 }]}>{status}</Text>
+                  {action ? (
+                    <TouchableOpacity activeOpacity={PRESS_OPACITY} disabled={uploading === r.id} onPress={action.run} accessibilityRole="button" style={styles.link}>
+                      <Text style={[typo.label, { color: theme.accent }]}>{action.label}</Text>
+                    </TouchableOpacity>
                   ) : null}
                 </View>
-              );
-            })}
-          </Card>
-        )}
+                <View style={{ alignItems: 'flex-end', justifyContent: 'space-between' }}>
+                  {playable ? (
+                    <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setOpen(expanded ? null : r.id)} accessibilityRole="button" accessibilityLabel={expanded ? `Hide ${title}` : `Play ${title}`} style={styles.icon44}>
+                      <Icon name={expanded ? 'up' : 'play'} size={expanded ? 18 : 26} color={theme.accent} />
+                    </TouchableOpacity>
+                  ) : <View />}
+                  <MoreButton label={`Actions for ${title}`} color={theme.muted} onPress={() => menu(r)} />
+                </View>
+              </View>
+
+              {expanded && tape && r.file ? <TapePlayer uri={fileUri(r, r.file)} /> : null}
+              {expanded && !tape && r.clips?.length ? (
+                <View style={{ marginTop: 10 }}>
+                  <ScenePlayer clips={r.clips} sourceOf={(c) => ({ uri: fileUri(r, c.file) })} />
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.bold, fontSize: 34, letterSpacing: -0.6 },
-  h3: { fontFamily: fonts.semibold, fontSize: 17, textAlign: 'center' },
-  body: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, textAlign: 'center', marginTop: 4 },
-  entry: { paddingLeft: 16, paddingRight: 4, paddingVertical: 12 },
-  meta: { fontFamily: fonts.regular, fontSize: 15, marginTop: 1 },
-  link: { minHeight: 36, justifyContent: 'center', alignSelf: 'flex-start' },
-  linkText: { fontFamily: fonts.regular, fontSize: 17 },
+  h3: { ...fonts.semibold, fontSize: 17, textAlign: 'center' },
+  body: { ...fonts.regular, fontSize: 15, lineHeight: 21, textAlign: 'center', marginTop: 4 },
+  card: { borderRadius: radii.card, paddingLeft: 14, paddingRight: 4, paddingVertical: 10 },
+  link: { minHeight: 32, justifyContent: 'center', alignSelf: 'flex-start' },
   icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   video: { width: '100%', aspectRatio: 9 / 16, maxHeight: 420, borderRadius: 8, backgroundColor: '#000', marginTop: 10 },
 });

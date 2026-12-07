@@ -9,7 +9,7 @@ import Onboarding from './Onboarding';
 import { useTheme } from '../ThemeContext';
 import { useAuth } from '../AuthContext';
 import { Feedback } from '../api';
-import { fonts, palette, PRESS_OPACITY } from '../theme';
+import { fonts, palette, PRESS_OPACITY, material } from '../theme';
 import type { RootStackParamList } from '../types';
 
 const initials = (name?: string) =>
@@ -85,9 +85,15 @@ export default function AccountMenu() {
         hitSlop={6}
         style={styles.trigger}
       >
-        <View style={[styles.chip, { backgroundColor: theme.accentBg }]}>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 13, color: theme.accent }}>{initials(user.name)}</Text>
-        </View>
+        {material ? (
+          <View style={[styles.chip, styles.chipMd, { backgroundColor: theme.accentSurface }]}>
+            <Text style={{ ...fonts.medium, fontSize: 16, color: theme.accent }}>{initials(user.name)}</Text>
+          </View>
+        ) : (
+          <View style={[styles.chip, styles.chipMd, { backgroundColor: theme.surfaceAlt }]}>
+            <Text style={{ ...fonts.semibold, fontSize: 15, color: theme.text }}>{initials(user.name)}</Text>
+          </View>
+        )}
       </TouchableOpacity>
 
       <Modal visible={mounted} transparent animationType="none" onRequestClose={() => setOpen(false)} statusBarTranslucent navigationBarTranslucent>
@@ -101,11 +107,11 @@ export default function AccountMenu() {
           <View style={[styles.grabber, { backgroundColor: theme.borderStrong }]} />
           <View style={styles.header}>
             <View style={[styles.chip, styles.chipLarge, { backgroundColor: theme.accentBg }]}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.accent }}>{initials(user.name)}</Text>
+              <Text style={{ ...fonts.bold, fontSize: 16, color: theme.accent }}>{initials(user.name)}</Text>
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 16, color: theme.text }}>{user.name}</Text>
-              <Text numberOfLines={1} style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted, marginTop: 1 }}>{user.email}</Text>
+              <Text numberOfLines={1} style={{ ...fonts.bold, fontSize: 16, color: theme.text }}>{user.name}</Text>
+              <Text numberOfLines={1} style={{ ...fonts.regular, fontSize: 13, color: theme.muted, marginTop: 1 }}>{user.email}</Text>
             </View>
           </View>
           <View style={[styles.sep, { backgroundColor: theme.divider }]} />
@@ -121,7 +127,7 @@ export default function AccountMenu() {
                 style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surfaceAlt }]}
               >
                 <Icon name={it.icon} size={19} color={it.danger ? theme.destructive : theme.muted} />
-                <Text style={{ flex: 1, fontFamily: fonts.semibold, fontSize: 15, color: it.danger ? theme.destructive : theme.text }}>{it.label}</Text>
+                <Text style={{ flex: 1, ...fonts.semibold, fontSize: 15, color: it.danger ? theme.destructive : theme.text }}>{it.label}</Text>
                 {!it.danger ? <Icon name="forward" size={15} color={theme.borderStrong} /> : null}
               </Pressable>
             )
@@ -135,7 +141,8 @@ export default function AccountMenu() {
 }
 
 const styles = StyleSheet.create({
-  trigger: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  trigger: { width: material ? 48 : 44, height: material ? 48 : 44, alignItems: 'center', justifyContent: 'center' },
+  chipMd: { width: 40, height: 40, borderRadius: 20 },
   chip: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   chipLarge: { width: 46, height: 46, borderRadius: 23 },
   backdrop: { backgroundColor: 'rgba(15,23,42,0.42)' },

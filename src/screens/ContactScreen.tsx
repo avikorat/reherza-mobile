@@ -71,6 +71,6 @@ export default function ContactScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.heavy, fontSize: 26, letterSpacing: -0.6 },
-  message: { borderWidth: 1, borderRadius: radii.field, padding: 16, minHeight: 140, fontFamily: fonts.regular, fontSize: 14, lineHeight: 21 },
+  h1: { ...fonts.heavy, fontSize: 26, letterSpacing: -0.6 },
+  message: { borderWidth: 1, borderRadius: radii.field, padding: 16, minHeight: 140, ...fonts.regular, fontSize: 14, lineHeight: 21 },
 });

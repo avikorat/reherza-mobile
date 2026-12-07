@@ -34,6 +34,8 @@ export type PlayableLine = ParsedLine & {
   mine: boolean;
   /** Your line had a [CUE] after this many words: the partner comes in there, without waiting for you to stop. */
   cueAfter?: number;
+  /** The line as the script has it, [CUE] included, when `text` dropped the mark. */
+  scriptText?: string;
 };
 
 export type ParseStatus = 'processing' | 'ready' | 'failed';

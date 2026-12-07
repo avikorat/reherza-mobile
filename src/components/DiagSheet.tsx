@@ -53,9 +53,9 @@ export default function DiagSheet({ open, onClose }: { open: boolean; onClose: (
 const styles = StyleSheet.create({
   sheet: { backgroundColor: stageSurfaces.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, maxHeight: '80%' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { fontFamily: fonts.heavy, fontSize: 17, color: palette.white },
-  help: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, color: stageSurfaces.onDarkMuted, marginTop: 4 },
+  title: { ...fonts.heavy, fontSize: 17, color: palette.white },
+  help: { ...fonts.regular, fontSize: 12, lineHeight: 17, color: stageSurfaces.onDarkMuted, marginTop: 4 },
   chip: { ...controlChip, backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: radii.pill },
-  chipText: { fontFamily: fonts.semibold, fontSize: 12.5, color: palette.white },
+  chipText: { ...fonts.semibold, fontSize: 12.5, color: palette.white },
   line: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 10.5, lineHeight: 15, color: 'rgba(255,255,255,0.85)', marginBottom: 4 },
 });

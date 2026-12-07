@@ -1,12 +1,12 @@
-import React, { useEffect } from 'react';
-import { Platform, View } from 'react-native';
+import React, { useContext, useEffect, useState } from 'react';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { BottomTabBarHeightCallbackContext, createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import Icon from '../components/Icon';
 import type { IconName } from '../components/icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../ThemeContext';
-import { fonts } from '../theme';
+import { fonts, material, palette } from '../theme';
 import type { TabParamList } from '../types';
 import { ensureOfflineSpeechModel } from '../lib/speech';
 import { ensureLocalModels } from '../lib/localStt';
@@ -34,6 +34,63 @@ const PILL_INSET = 16;
 const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 const pill = { position: 'absolute', left: PILL_INSET, right: PILL_INSET, top: 0, height: PILL_HEIGHT } as const;
 
+// Android (Material 3 review): the NavigationBar. 80dp on surfaceContainer
+// above the system bars, four destinations, the selected one's 24dp icon on a
+// 64×32 primaryContainer indicator, 12sp labels. It overlays the bottom of the
+// screen like the iOS bar, so screens pad by useBottomTabBarHeight the same way.
+function MaterialNavigationBar({ state, descriptors, navigation, insets }: BottomTabBarProps) {
+  const { theme } = useTheme();
+  const reportHeight = useContext(BottomTabBarHeightCallbackContext);
+  // Material hides the bar while the keyboard is up, so it never rides on it.
+  const [keyboard, setKeyboard] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboard(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboard(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  if (keyboard) return null;
+  return (
+    <View
+      onLayout={(e) => reportHeight?.(e.nativeEvent.layout.height)}
+      accessibilityRole="tablist"
+      style={[nav.bar, { backgroundColor: theme.tabBar, paddingBottom: insets.bottom }]}
+    >
+      {state.routes.map((route, i) => {
+        const focused = state.index === i;
+        const { options } = descriptors[route.key];
+        const label = options.title ?? route.name;
+        const onPress = () => {
+          const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+          if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
+        };
+        return (
+          <Pressable
+            key={route.key}
+            onPress={onPress}
+            onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: focused }}
+            accessibilityLabel={label}
+            style={nav.item}
+          >
+            <View style={[nav.indicator, focused && { backgroundColor: theme.accentSurface }]}>
+              <Icon name={ICONS[route.name as keyof TabParamList]} size={24} color={focused ? theme.accent : theme.muted} />
+            </View>
+            <Text numberOfLines={1} style={[nav.label, { color: theme.text, ...(focused ? fonts.bold : fonts.medium) }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const nav = StyleSheet.create({
+  bar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', paddingTop: 12, minHeight: 80 },
+  item: { flex: 1, alignItems: 'center', gap: 4, paddingBottom: 16 },
+  indicator: { width: 64, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  label: { fontSize: 12, lineHeight: 16 },
+});
+
 export default function TabNavigator() {
   const { theme } = useTheme();
   // The pill sits just above the home indicator, or 12 pt off the bottom
@@ -52,9 +109,11 @@ export default function TabNavigator() {
   }, []);
   return (
     <Tab.Navigator
+      tabBar={material ? (props) => <MaterialNavigationBar {...props} /> : undefined}
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: theme.accent,
+        // iOS (design review v7): the selected tab in navy on a grey capsule.
+        tabBarActiveTintColor: theme.text,
         tabBarInactiveTintColor: theme.muted,
         // The bar spans the bottom edge but draws nothing itself; the pill is
         // its background. Its height includes the gap under the pill, so
@@ -65,26 +124,28 @@ export default function TabNavigator() {
           borderTopWidth: 0,
           elevation: 0,
           height: PILL_HEIGHT + bottomGap,
-          paddingTop: 6,
-          paddingBottom: bottomGap + 6,
+          paddingTop: 4,
+          paddingBottom: bottomGap + 4,
           paddingHorizontal: PILL_INSET + 6,
         },
         tabBarBackground: () =>
           GLASS ? (
             <GlassView glassEffectStyle="regular" colorScheme={theme.key === 'stage' ? 'dark' : 'light'} style={[pill, { borderRadius: PILL_HEIGHT / 2 }]} />
           ) : (
-            <View
-              style={[pill, {
-                borderRadius: 22, backgroundColor: theme.tabBar,
-                shadowColor: '#0A1020', shadowOpacity: theme.key === 'stage' ? 0 : 0.1, shadowRadius: 16, shadowOffset: { width: 0, height: 4 }, elevation: 8,
-              }]}
-            />
+            <View style={[pill, { borderRadius: PILL_HEIGHT / 2, backgroundColor: theme.tabBar }]} />
           ),
-        // On glass the selected tab's capsule is a see-through tint, as on the
-        // system bar; on the solid pill it's Highlight Blue.
-        tabBarActiveBackgroundColor: GLASS ? theme.accentBg : theme.accentSurface,
-        tabBarItemStyle: { borderRadius: GLASS ? (PILL_HEIGHT - 12) / 2 : 16, marginHorizontal: 2 },
-        tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 11 },
+        // The selected tab's capsule: a see-through tint on glass, as on the
+        // system bar; a darker grey on the solid pill.
+        tabBarActiveBackgroundColor: theme.key === 'stage' ? 'rgba(255,255,255,0.12)' : GLASS ? 'rgba(10,16,32,0.08)' : palette.slate200,
+        // The selected capsule pads its icon and label in from its edges, so
+        // the label never sits on the capsule's curve. Labels keep their size,
+        // as the system tab bar's do: Dynamic Type would push them out of the
+        // fixed-height bar.
+        tabBarItemStyle: { borderRadius: (PILL_HEIGHT - 8) / 2, marginHorizontal: 2, paddingTop: 6, paddingBottom: 7 },
+        tabBarLabel: ({ focused, color, children }) => (
+          <Text allowFontScaling={false} style={{ ...(focused ? fonts.bold : fonts.medium), fontSize: 11, lineHeight: 14, marginTop: 1, color }}>{children}</Text>
+        ),
+        tabBarAllowFontScaling: false,
         tabBarIcon: ({ color }) => <Icon name={ICONS[route.name]} size={22} color={color} />,
       })}
     >

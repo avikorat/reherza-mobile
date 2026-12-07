@@ -3,7 +3,7 @@
 import { api, ApiError } from './client';
 import { prepareVoices } from '../lib/prepareVoices';
 import { splitCue } from '../lib/rehearsal';
-import { isSpokenDialogue } from '../lib/format';
+import { spokenDialogue } from '../lib/format';
 import { API_URL } from '../config';
 import { cached } from '../lib/offline';
 import type {
@@ -359,14 +359,19 @@ export function isMine(line: ParsedLine, project: Project | null | undefined): b
 
 // The dialogue lines of a project, each tagged with `mine`.
 export function playableLines(project: Project | null | undefined): PlayableLine[] {
-  return (project?.parsedLines || [])
-    // The web's rule (isSpokenDialogue): a line needs a speaker and words. A
-    // parsed line with a name but no text was sent for voicing, and the server
-    // refuses empty text ("Invalid input"), which blocked the whole scene.
-    .filter(isSpokenDialogue)
+  // The web's rule (isSpokenDialogue): a line needs a speaker and words. A
+  // parsed line with a name but no text was sent for voicing, and the server
+  // refuses empty text ("Invalid input"), which blocked the whole scene.
+  // Each keeps its place in the whole script as `lineIndex`, as the web sends
+  // it: a place in this shorter list points the server at the wrong line once
+  // a direction is skipped, and it discards that line's analysis.
+  return spokenDialogue(project?.parsedLines)
     .map((l: ParsedLine) => {
       const mine = isMine(l, project);
       const cue = mine ? splitCue(l.text) : null;
-      return cue?.cueAfter ? { ...l, text: cue.text, mine, cueAfter: cue.cueAfter } : { ...l, mine };
+      return cue?.cueAfter ? { ...l, text: cue.text, mine, cueAfter: cue.cueAfter, scriptText: l.text } : { ...l, mine };
     });
 }
+
+/** The words the server checks a line's transcript and analysis against: the script's own. */
+export const scriptTextOf = (l: PlayableLine): string => l.scriptText ?? l.text;

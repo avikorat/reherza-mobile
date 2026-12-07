@@ -9,7 +9,7 @@ import ScenePlayer, { shareScript } from '../components/ScenePlayer';
 import Card from '../components/Card';
 import GradientButton from '../components/GradientButton';
 import OutlineButton from '../components/OutlineButton';
-import { MoreButton, NavBar } from '../components/Bits';
+import { MoreButton, NavBar, SectionTitle, TextButton } from '../components/Bits';
 import { showMenu } from '../lib/menu';
 import { useTheme } from '../ThemeContext';
 import { Projects, Sessions, Storage, Usage, getToken } from '../api';
@@ -17,7 +17,7 @@ import { formatScriptTitle } from '../lib/format';
 import { useToast } from '../components/Toast';
 import { scoreFill, scoreLabel, scoreText } from '../lib/scoreColors';
 import { DELIVERY_PARAMS, paramLabel, wordDiff } from '../lib/rehearsal';
-import { fonts, radii, PRESS_OPACITY } from '../theme';
+import { fonts, radii, PRESS_OPACITY, material, md, mdShape, typo } from '../theme';
 import type { LineResult, RecordingClip, RootStackParamList, Session, SessionCoaching, UsageInfo } from '../types';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { AudioSource } from 'expo-audio';
@@ -157,24 +157,30 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
       { label: 'Download script', onPress: () => shareScript(projectTitle, clips) },
       { label: 'Delete recording', destructive: true, onPress: deleteRecording },
     ]);
-  const status = (icon: IconName, title: string, sub: string, tone: string) => (
-    <Card style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
-      <Icon name={icon} size={20} color={tone} style={{ marginTop: 2 }} />
-      <View style={{ flex: 1 }}>
-        <Text style={[styles.h2, { color: theme.text }]}>{title}</Text>
-        <Text style={[styles.body, { color: theme.muted, marginTop: 2 }]}>{sub}</Text>
+  // A tonal status surface, mint when the run was saved: Android tints the
+  // text green, iOS (design review v7) keeps it navy.
+  const status = (icon: IconName, title: string, sub: string, tone: string) => {
+    const saved = icon === 'check';
+    return (
+      <View style={[styles.mdStatus, { backgroundColor: saved ? theme.successBg : theme.surfaceAlt }, !material && { padding: 14, gap: 10 }]}>
+        <Icon name={icon} size={material ? 24 : 20} color={saved ? (material ? theme.success : theme.text) : tone} style={!material && { marginTop: 1 }} />
+        <View style={{ flex: 1 }}>
+          <Text style={[typo.rowTitle, { color: saved && material ? theme.success : theme.text }]}>{title}</Text>
+          <Text style={[material ? md.body : typo.small, { color: saved && material ? theme.success : theme.muted, marginTop: 2 }]}>{sub}</Text>
+        </View>
       </View>
-    </Card>
-  );
+    );
+  };
 
-  // Design spec v5, screens 08 and 09: status, the summary figures, the
-  // replay, then everything the coach found, and the next steps last.
+  // Android: Material review; iOS: design review v7, screens 08 and 09.
+  // Status, the summary figures, the replay, then everything the coach found,
+  // and the next steps last.
   return (
     <Screen padded={false}>
-      <NavBar title="Results" onBack={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} right={clips.length ? <MoreButton onPress={menu} /> : null} />
+      <NavBar title={material ? 'Results' : undefined} onBack={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} right={clips.length ? <MoreButton onPress={menu} /> : null} />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32, gap: 16 }}>
-        <Text style={[styles.h1, { color: theme.text }]} accessibilityRole="header">Rehearsal complete</Text>
+        <Text style={[typo.headline, { color: theme.text, marginTop: material ? 12 : 0 }]} accessibilityRole="header">Rehearsal complete</Text>
 
         {noScore === 'declined' ? (
           status('check', 'Rehearsal saved', 'Analysis skipped · No score', theme.accent)
@@ -193,9 +199,9 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
           <Card style={{ alignItems: 'center' }}>
             <Text style={[styles.eyebrow, { color: theme.muted }]}>Overall score</Text>
             <ScoreRing theme={theme} score={score!} />
-            <Text style={{ fontFamily: fonts.semibold, fontSize: 17, color: scoreText(theme, score!), marginTop: 6 }}>{scoreLabel(score!)}</Text>
+            <Text style={{ ...fonts.semibold, fontSize: 17, color: scoreText(theme, score!), marginTop: 6 }}>{scoreLabel(score!)}</Text>
             {delta != null ? (
-              <Text style={{ fontFamily: fonts.medium, fontSize: 13, marginTop: 4, color: delta > 0 ? theme.success : delta < 0 ? theme.destructive : theme.muted }}>
+              <Text style={{ ...fonts.medium, fontSize: 13, marginTop: 4, color: delta > 0 ? theme.success : delta < 0 ? theme.destructive : theme.muted }}>
                 {delta > 0 ? `▲ ${delta} vs last session` : delta < 0 ? `▼ ${Math.abs(delta)} vs last session` : 'Same as last session'}
               </Text>
             ) : null}
@@ -208,36 +214,25 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
           </Card>
         )}
 
-        <View style={{ gap: 10 }}>
-          <Text style={[styles.section, { color: theme.text }]} accessibilityRole="header">Summary</Text>
-          <Card padding={0}>
-            {[stats.slice(0, 2), stats.slice(2)].map((pair, r) => (
-              <View key={r} style={[{ flexDirection: 'row' }, r > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.divider }]}>
-                {pair.map((m, c) => (
-                  <View key={m.label} accessible accessibilityLabel={`${m.label}: ${m.value}`} style={[styles.stat, c > 0 && { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.divider }]}>
-                    <Text style={[styles.statValue, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>{m.value}</Text>
-                    <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: theme.muted }} numberOfLines={1}>{m.label}</Text>
-                  </View>
-                ))}
+        {/* A compact 2×2 grid of neutral tiles. */}
+        <View>
+          <SectionTitle title="Summary" />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: material ? 12 : 10 }}>
+            {stats.map((m) => (
+              <View key={m.label} accessible accessibilityLabel={`${m.label}: ${m.value}`} style={[styles.mdTile, { backgroundColor: theme.surfaceAlt }, !material && { borderRadius: radii.tile, padding: 12 }]}>
+                <Text style={[material ? md.headline : typo.titleLarge, { color: theme.text, fontVariant: ['tabular-nums'] }]} numberOfLines={1}>{m.value}</Text>
+                <Text style={[material ? md.bodyLarge : typo.small, { color: theme.muted }]} numberOfLines={1}>{m.label}</Text>
               </View>
             ))}
-          </Card>
+          </View>
         </View>
 
         {clips.length ? (
           <View style={{ gap: 4 }}>
             <ScenePlayer clips={clips} sourceOf={downloadClip} full={fullTranscript} />
             <View style={styles.rowBetween}>
-              <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => setFullTranscript((v) => !v)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}>
-                <Text style={[styles.link, { color: theme.accent }]}>{fullTranscript ? 'Show less' : 'View full transcript'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity activeOpacity={PRESS_OPACITY}
-                onPress={() => Alert.alert('Storage info', 'Saved recordings stay in your History until you delete them. Every run is also kept on this phone (History › On this device), so you can play it back offline.')}
-                accessibilityRole="button"
-                style={{ minHeight: 44, justifyContent: 'center' }}
-              >
-                <Text style={[styles.link, { color: theme.accent }]}>Storage info</Text>
-              </TouchableOpacity>
+              <TextButton align="left" label={fullTranscript ? 'Show less' : 'View full transcript'} onPress={() => setFullTranscript((v) => !v)} />
+              <TextButton align="right" label="Storage info" onPress={() => Alert.alert('Storage info', 'Saved recordings stay in your History until you delete them. Every run is also kept on this phone (History › On this device), so you can play it back offline.')} />
             </View>
           </View>
         ) : null}
@@ -256,8 +251,8 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
                   {params.map((p) => (
                     <View key={p.key} style={{ marginTop: 8 }}>
                       <View style={styles.rowBetween}>
-                        <Text style={{ fontFamily: fonts.semibold, fontSize: 12.5, color: theme.text }}>{p.label}</Text>
-                        <Text style={{ fontFamily: fonts.bold, fontSize: 12.5, color: p.value == null ? theme.muted : scoreText(theme, p.value) }}>{p.value == null ? 'Not assessed' : p.value}</Text>
+                        <Text style={{ ...fonts.semibold, fontSize: 12.5, color: theme.text }}>{p.label}</Text>
+                        <Text style={{ ...fonts.bold, fontSize: 12.5, color: p.value == null ? theme.muted : scoreText(theme, p.value) }}>{p.value == null ? 'Not assessed' : p.value}</Text>
                       </View>
                       <View style={[styles.bar, { backgroundColor: theme.surfaceAlt }]}>
                         <View style={{ width: `${p.value ?? 0}%`, height: '100%', backgroundColor: p.value == null ? 'transparent' : scoreFill(p.value), borderRadius: 4 }} />
@@ -302,11 +297,11 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
             <Text style={[styles.h2, { color: theme.text }]}>Your coach's read on the session</Text>
             <Text style={[styles.body, { color: theme.text }]}>{coaching.summary}</Text>
             {coaching.focusAreas?.length ? (
-              <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.8, color: theme.warning, marginTop: 12 }}>DELIVERY FOCUS</Text>
+              <Text style={{ ...fonts.bold, fontSize: 11, letterSpacing: 0.8, color: theme.warning, marginTop: 12 }}>DELIVERY FOCUS</Text>
             ) : null}
             {coaching.focusAreas?.map((f, i) => (
               <View key={i} style={[styles.box, { backgroundColor: theme.warningBg }]}>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.6, color: theme.warning }}>{paramLabel(f.area).toUpperCase()}</Text>
+                <Text style={{ ...fonts.bold, fontSize: 11, letterSpacing: 0.6, color: theme.warning }}>{paramLabel(f.area).toUpperCase()}</Text>
                 <Text style={[styles.body, { color: theme.text, marginTop: 4 }]}>{f.note}</Text>
                 <Text style={[styles.body, { color: theme.muted, marginTop: 4 }]}>Drill: {f.drill}</Text>
               </View>
@@ -322,21 +317,21 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
             <Text style={[styles.eyebrow, { color: theme.muted }]}>Voice & emotion</Text>
             <View style={{ flexDirection: 'row', marginTop: 12 }}>
               <View style={{ flex: 1, alignItems: 'center' }}>
-                <Text style={{ fontFamily: fonts.heavy, fontSize: 24, color: scoreText(theme, voice.emotion) }}>{voice.emotion}%</Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginTop: 2 }}>Emotion match</Text>
+                <Text style={{ ...fonts.heavy, fontSize: 24, color: scoreText(theme, voice.emotion) }}>{voice.emotion}%</Text>
+                <Text style={{ ...fonts.regular, fontSize: 12, color: theme.muted, marginTop: 2 }}>Emotion match</Text>
               </View>
               <View style={{ flex: 1, alignItems: 'center' }}>
-                <Text style={{ fontFamily: fonts.heavy, fontSize: 24, color: theme.accent }}>{voice.clarity}</Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, marginTop: 2 }}>Clarity</Text>
+                <Text style={{ ...fonts.heavy, fontSize: 24, color: theme.accent }}>{voice.clarity}</Text>
+                <Text style={{ ...fonts.regular, fontSize: 12, color: theme.muted, marginTop: 2 }}>Clarity</Text>
               </View>
             </View>
             <Text style={[styles.body, { color: theme.muted, textAlign: 'center', marginTop: 8 }]}>How closely the feeling in your voice matched each line, and how clearly you articulated.</Text>
             {voice.notes.length ? (
               <View style={{ marginTop: 12 }}>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.8, color: theme.muted, marginBottom: 6 }}>PRONUNCIATION TO WATCH</Text>
+                <Text style={{ ...fonts.bold, fontSize: 11, letterSpacing: 0.8, color: theme.muted, marginBottom: 6 }}>PRONUNCIATION TO WATCH</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                   {voice.notes.map((n) => (
-                    <Text key={n} style={{ fontFamily: fonts.medium, fontSize: 11.5, color: theme.warning, backgroundColor: theme.warningBg, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' }}>{n}</Text>
+                    <Text key={n} style={{ ...fonts.medium, fontSize: 11.5, color: theme.warning, backgroundColor: theme.warningBg, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' }}>{n}</Text>
                   ))}
                 </View>
               </View>
@@ -369,13 +364,23 @@ export default function SessionResultsScreen({ navigation, route }: Props) {
           </View>
         ) : null}
 
-        <View style={{ gap: 12, marginTop: 6 }}>
-          <GradientButton label="Rehearse again" onPress={() => navigation.replace('RehearsalRoom', { id: projectId })} />
-          <OutlineButton icon="doc" label="View script" onPress={() => navigation.replace('ScriptDetail', { id: projectId })} />
-          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} accessibilityRole="button" style={{ alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
-            <Text style={{ fontFamily: fonts.medium, fontSize: 17, color: theme.accent }}>Dashboard</Text>
-          </TouchableOpacity>
-        </View>
+        {material ? (
+          // Android: Rehearse again, then View script | Dashboard side by side.
+          <View style={{ gap: 12, marginTop: 24 }}>
+            <GradientButton label="Rehearse again" onPress={() => navigation.replace('RehearsalRoom', { id: projectId })} />
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <OutlineButton flex label="View script" onPress={() => navigation.replace('ScriptDetail', { id: projectId })} />
+              <OutlineButton flex label="Dashboard" onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} />
+            </View>
+          </View>
+        ) : (
+          // iOS: Rehearse again, View script full width, Dashboard as a link.
+          <View style={{ gap: 10, marginTop: 6 }}>
+            <GradientButton label="Rehearse again" onPress={() => navigation.replace('RehearsalRoom', { id: projectId })} />
+            <OutlineButton label="View script" onPress={() => navigation.replace('ScriptDetail', { id: projectId })} />
+            <TextButton label="Dashboard" onPress={() => navigation.reset({ index: 0, routes: [{ name: 'Main' }] })} />
+          </View>
+        )}
       </ScrollView>
     </Screen>
   );
@@ -395,7 +400,7 @@ function ScoreRing({ theme, score }: { theme: T; score: number }) {
           transform="rotate(-90 60 60)"
         />
       </Svg>
-      <Text style={{ fontFamily: fonts.heavy, fontSize: 34, letterSpacing: -1, color: scoreText(theme, score) }}>{score}</Text>
+      <Text style={{ ...fonts.heavy, fontSize: 34, letterSpacing: -1, color: scoreText(theme, score) }}>{score}</Text>
     </View>
   );
 }
@@ -404,8 +409,8 @@ function SceneScore({ theme, label, value, note }: { theme: T; label: string; va
   return (
     <View style={{ flex: 1 }}>
       <Text style={[styles.eyebrow, { color: theme.muted }]}>{label}</Text>
-      <Text style={{ fontFamily: fonts.heavy, fontSize: 22, color: value == null ? theme.muted : scoreText(theme, value), marginTop: 2 }}>{value ?? '—'}</Text>
-      <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: theme.muted, lineHeight: 17 }}>{value == null ? 'Not assessed' : note}</Text>
+      <Text style={{ ...fonts.heavy, fontSize: 22, color: value == null ? theme.muted : scoreText(theme, value), marginTop: 2 }}>{value ?? '—'}</Text>
+      <Text style={{ ...fonts.regular, fontSize: 12, color: theme.muted, lineHeight: 17 }}>{value == null ? 'Not assessed' : note}</Text>
     </View>
   );
 }
@@ -428,8 +433,8 @@ function LineCard({ theme, line }: { theme: T; line: LineResult }) {
   return (
     <Card padding={14}>
       <View style={[styles.rowBetween, { alignItems: 'flex-start', gap: 10 }]}>
-        <Text style={{ fontFamily: fonts.medium, fontSize: 14.5, color: theme.text, lineHeight: 21, flex: 1 }}>“{line.expected}”</Text>
-        <Text style={{ fontFamily: fonts.heavy, fontSize: 18, color: headline == null ? theme.muted : scoreText(theme, headline) }}>
+        <Text style={{ ...fonts.medium, fontSize: 14.5, color: theme.text, lineHeight: 21, flex: 1 }}>“{line.expected}”</Text>
+        <Text style={{ ...fonts.heavy, fontSize: 18, color: headline == null ? theme.muted : scoreText(theme, headline) }}>
           {headline == null ? (line.analyzed ? '' : 'no audio') : headline}
         </Text>
       </View>
@@ -458,24 +463,24 @@ function LineCard({ theme, line }: { theme: T; line: LineResult }) {
           {d.strengths?.map((s, i) => <Bullet key={`s${i}`} theme={theme} icon="check" color={theme.success} text={s} />)}
           {d.improvements?.map((imp, i) => (
             <View key={`i${i}`} style={{ marginTop: 4 }}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.6, color: theme.warning }}>{paramLabel(imp.area).toUpperCase()}</Text>
+              <Text style={{ ...fonts.bold, fontSize: 11, letterSpacing: 0.6, color: theme.warning }}>{paramLabel(imp.area).toUpperCase()}</Text>
               <Text style={[styles.body, { color: theme.text, marginTop: 2 }]}>{imp.note}</Text>
               <Text style={[styles.body, { color: theme.muted, marginTop: 2 }]}>Try: {imp.tryThis}</Text>
             </View>
           ))}
           {d.retakeFocus ? (
             <View style={[styles.box, { backgroundColor: theme.accentBg }]}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: theme.accent }}>Next take: <Text style={{ fontFamily: fonts.regular, color: theme.text }}>{d.retakeFocus}</Text></Text>
+              <Text style={{ ...fonts.bold, fontSize: 12, color: theme.accent }}>Next take: <Text style={{ ...fonts.regular, color: theme.text }}>{d.retakeFocus}</Text></Text>
             </View>
           ) : null}
           {d.coachNote ? <Text style={[styles.body, { color: theme.muted, fontStyle: 'italic' }]}>{d.coachNote}</Text> : null}
-          {d.deliveredEmotion ? <Text style={{ fontFamily: fonts.semibold, fontSize: 12, color: theme.muted }}>Emotion: {d.deliveredEmotion} vs {d.intendedEmotion}</Text> : null}
+          {d.deliveredEmotion ? <Text style={{ ...fonts.semibold, fontSize: 12, color: theme.muted }}>Emotion: {d.deliveredEmotion} vs {d.intendedEmotion}</Text> : null}
           {scores.length ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
               {scores.map((p) => (
                 <View key={p.key} style={[styles.chip, { backgroundColor: theme.surfaceAlt }]}>
-                  <Text style={{ fontFamily: fonts.semibold, fontSize: 11, color: theme.muted }}>{p.short} </Text>
-                  <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: scoreText(theme, p.value!) }}>{p.value}</Text>
+                  <Text style={{ ...fonts.semibold, fontSize: 11, color: theme.muted }}>{p.short} </Text>
+                  <Text style={{ ...fonts.bold, fontSize: 11, color: scoreText(theme, p.value!) }}>{p.value}</Text>
                 </View>
               ))}
             </View>
@@ -487,17 +492,15 @@ function LineCard({ theme, line }: { theme: T; line: LineResult }) {
 }
 
 const styles = StyleSheet.create({
-  h1: { fontFamily: fonts.bold, fontSize: 28, letterSpacing: -0.5 },
-  section: { fontFamily: fonts.semibold, fontSize: 20 },
-  eyebrow: { fontFamily: fonts.semibold, fontSize: 13 },
-  h2: { fontFamily: fonts.semibold, fontSize: 17 },
-  body: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, marginTop: 6 },
-  link: { fontFamily: fonts.medium, fontSize: 15 },
+  eyebrow: { ...fonts.semibold, fontSize: 13 },
+  h2: { ...fonts.semibold, fontSize: 17 },
+  body: { ...fonts.regular, fontSize: 15, lineHeight: 21, marginTop: 6 },
+  link: { ...fonts.medium, fontSize: 15 },
   twoCol: { flexDirection: 'row', gap: 14, alignSelf: 'stretch' },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  stat: { flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: 8, paddingHorizontal: 14, paddingVertical: 14 },
-  statValue: { fontFamily: fonts.semibold, fontSize: 24, fontVariant: ['tabular-nums'] },
   bar: { height: 8, borderRadius: 4, overflow: 'hidden', marginTop: 5 },
   box: { borderRadius: radii.tile, padding: 12, marginTop: 12 },
   chip: { flexDirection: 'row', borderRadius: radii.pill, paddingHorizontal: 9, paddingVertical: 4 },
+  mdStatus: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', borderRadius: mdShape.card, padding: 16 },
+  mdTile: { flexBasis: '47%', flexGrow: 1, borderRadius: mdShape.card, padding: 16, gap: 2 },
 });
