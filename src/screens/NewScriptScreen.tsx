@@ -13,6 +13,7 @@ import { useToast } from '../components/Toast';
 import { useTheme } from '../ThemeContext';
 import { ApiError, Projects, Usage } from '../api';
 import { creditsLabel } from '../lib/format';
+import { offerNotifications } from '../lib/notifications';
 import { fonts, radii, PRESS_OPACITY, material, md, mdShape, typo } from '../theme';
 import type { RootStackParamList, UsageInfo } from '../types';
 
@@ -160,6 +161,7 @@ export default function NewScriptScreen({ navigation }: Props) {
       if (project.reused) toast({ title: "You've already added this script — opening it.", description: 'No credits were used.' });
       else toast({ title: 'Script imported — parsing in the background.' });
       navigation.replace('ScriptDetail', { id: project.id });
+      if (!project.reused) void offerNotifications();
     } catch (e) {
       if (activeJob.current !== job) return;
       toast({ title: (e instanceof Error && e.message) || "Couldn't import that script. Please try again.", variant: 'destructive' });

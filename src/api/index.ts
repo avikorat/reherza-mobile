@@ -271,6 +271,17 @@ export const Speech = {
     api<DeliveryAnalysis>('/analyze-delivery', { method: 'POST', body, timeout: 120000 }),
 };
 
+// ── Push notifications ─────────────────────────────────────────────────
+// This phone's Expo push token and the topics it wants (lib/notifications).
+// The server upserts by token, so a phone that changes hands moves to the new
+// account.
+export const Push = {
+  register: (body: { token: string; platform: 'ios' | 'android'; topics: { scriptReady: boolean; feedbackReady: boolean; credits: boolean } }) =>
+    api<unknown>('/push/devices', { method: 'PUT', body, timeout: 15000 }),
+  unregister: (token: string) =>
+    api<unknown>(`/push/devices/${encodeURIComponent(token)}`, { method: 'DELETE', timeout: 15000 }),
+};
+
 // ── Usage & billing ────────────────────────────────────────────────────
 export const Usage = {
   me: () => api<UsageInfo>('/usage/me'),

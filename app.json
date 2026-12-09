@@ -7,10 +7,6 @@
     "icon": "./assets/icon.png",
     "scheme": "reherza",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "backgroundColor": "#F8FAFC",
-      "resizeMode": "contain"
-    },
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -52,8 +48,24 @@
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-font",
       "expo-sharing",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0A0F1C",
+          "image": "./assets/splash/splash-icon.png",
+          "imageWidth": 120,
+          "resizeMode": "contain",
+          "dark": { "backgroundColor": "#0A0F1C", "image": "./assets/splash/splash-icon.png" }
+        }
+      ],
       "expo-status-bar",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#2563FF"
+        }
+      ],
       "expo-web-browser",
       "expo-video",
       [

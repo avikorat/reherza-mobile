@@ -11,6 +11,7 @@ import { acceptedVersions } from './legal';
 import * as SecureStore from 'expo-secure-store';
 import { Cognito, CognitoError, canonicalEmail, cognitoConfigured } from './lib/cognito';
 import { setOfflineUser } from './lib/offline';
+import { forgetDevice } from './lib/notifications';
 import type { User } from './types';
 
 /** What `signUp` asks the caller to do next. */
@@ -211,6 +212,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return u;
       },
       signOut: async () => {
+        forgetDevice(); // before the token goes: the unregister call needs it
         Auth.logout().catch(() => {});
         await setToken(null);
         setUser(null);

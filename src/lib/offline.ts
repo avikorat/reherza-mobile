@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Network from 'expo-network';
 import { ApiError } from '../api/client';
@@ -102,13 +103,28 @@ export async function deleteUserData(id: string): Promise<void> {
 }
 
 // ── Connection ───────────────────────────────────────────────────────────
-const offlineState = (s: Network.NetworkState) => s.isConnected === false || s.isInternetReachable === false;
+// Offline only when the phone has no network at all. Not `isInternetReachable`:
+// Android reports false until its own internet check passes, which lags after
+// launch, resume and network switches, and never passes on some VPNs and
+// office Wi-Fi, so working connections read as offline.
+const offlineState = (s: Network.NetworkState) => s.isConnected === false;
 
-/** True when the phone says it has no internet. Unknown counts as online. */
+/** True when the phone says it has no network. Unknown counts as online. */
 export async function isOffline(): Promise<boolean> {
   try { return offlineState(await Network.getNetworkStateAsync()); } catch { return false; }
 }
 
+// Not expo-network's useNetworkState: its first one-off read (which on iOS can
+// time out after 5 s and come back "not connected") may land after the live
+// listener's answer and overwrite it, leaving "offline" stuck until the
+// network next changes. Here the listener always wins.
 export function useOffline(): boolean {
-  return offlineState(Network.useNetworkState());
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    let heard = false;
+    const sub = Network.addNetworkStateListener((s) => { heard = true; setOffline(offlineState(s)); });
+    Network.getNetworkStateAsync().then((s) => { if (!heard) setOffline(offlineState(s)); }).catch(() => {});
+    return () => sub.remove();
+  }, []);
+  return offline;
 }

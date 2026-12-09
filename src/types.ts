@@ -398,4 +398,5 @@ export type RootStackParamList = {
   /** `source: 'prompt'` when opened from the once-per-user prompt. */
   Feedback: { source?: 'prompt' | 'manual' } | undefined;
   Contact: undefined;
+  Notifications: undefined;
 };

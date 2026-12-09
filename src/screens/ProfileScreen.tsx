@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, TextInput, Linking, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, TextInput, Linking } from 'react-native';
 import Icon from '../components/Icon';
 import { CommonActions, useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
 import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
@@ -47,13 +47,6 @@ function Group({ title, footer, children }: { title?: string; footer?: string; c
     </View>
   );
 }
-
-// What the system's own page for Reherza offers, so the row promises no
-// switch that isn't there. Each permission is still first asked for by the
-// feature that needs it (lib/permissions); this only opens Settings.
-const PERMISSIONS_FOOTER = Platform.OS === 'ios'
-  ? "Manage permissions opens Reherza's page in the Settings app, where you can change access to the microphone, camera, speech recognition and Photos. Each one is listed there only after Reherza has asked for it. If you turn one off, iOS closes Reherza and it starts afresh when you come back."
-  : "Manage permissions opens Reherza's App info page. Tap Permissions there to allow or deny the microphone and camera. Speech recognition uses the microphone permission, so it has no switch of its own. If you turn one off, Android closes Reherza and it starts afresh when you come back.";
 
 // The web's /settings (Profile, Change password, Session, Delete account) plus
 // the account menu's other entries, which on a phone live here.
@@ -136,9 +129,10 @@ export default function ProfileScreen({ navigation }: Props) {
               {cognitoConfigured() ? <Row label="Change password" onPress={() => navigation.navigate('ChangePassword')} /> : null}
             </Group>
 
-            <Group title="Preferences" footer={PERMISSIONS_FOOTER}>
+            <Group title="Preferences">
               <Row label="Appearance" value={mode === 'light' ? 'Light' : 'Stage'} onPress={toggle} />
               <Row label="Recording storage" value={storage} onPress={() => navigation.navigate('DeviceRecordings')} />
+              <Row label="Notifications" onPress={() => navigation.navigate('Notifications')} />
               <Row label="Manage permissions" onPress={openPermissions} />
             </Group>
 
@@ -172,8 +166,8 @@ export default function ProfileScreen({ navigation }: Props) {
               {cognitoConfigured() ? <ListRow title="Change password" trailing="chevron" onPress={() => navigation.navigate('ChangePassword')} /> : null}
               <ListRow title="Appearance" value={mode === 'light' ? 'Light' : 'Stage'} onPress={toggle} accessibilityLabel={`Appearance, ${mode === 'light' ? 'Light' : 'Stage'}`} />
               <ListRow title="Recording storage" value={storage} onPress={() => navigation.navigate('DeviceRecordings')} accessibilityLabel={storage ? `Recording storage, ${storage}` : 'Recording storage'} />
+              <ListRow title="Notifications" trailing="chevron" onPress={() => navigation.navigate('Notifications')} />
               <ListRow title="Manage permissions" trailing="chevron" onPress={openPermissions} />
-              <Text style={[typo.small, { color: theme.muted, marginTop: 8 }]}>{PERMISSIONS_FOOTER}</Text>
             </View>
             <View>
               <ListRow title="How it works" trailing="chevron" onPress={onboarding.reopen} />

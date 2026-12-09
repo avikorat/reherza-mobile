@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Text, ScrollView, TouchableOpacity, Share, StyleSheet, Platform, Alert } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Share, StyleSheet, Platform, Alert } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import BottomSheet from './BottomSheet';
 import { diagBundle, diagRecent } from '../lib/diag';
 import { fonts, palette, radii, stageSurfaces, PRESS_OPACITY, controlChip } from '../theme';
 
@@ -30,23 +31,20 @@ export default function DiagSheet({ open, onClose }: { open: boolean; onClose: (
     }
   };
   return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={onClose} accessibilityLabel="Close diagnostics" />
-      <View style={[styles.sheet, { paddingBottom: 12 + insets.bottom }]}>
-        <View style={styles.row}>
-          <Text style={styles.title}>Audio diagnostics</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={refresh} style={styles.chip} accessibilityRole="button"><Text style={styles.chipText}>Refresh</Text></TouchableOpacity>
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={share} style={styles.chip} accessibilityRole="button"><Text style={styles.chipText}>Share</Text></TouchableOpacity>
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void shareWithAudio()} disabled={bundling} style={[styles.chip, { backgroundColor: palette.blue }]} accessibilityRole="button"><Text style={styles.chipText}>{bundling ? 'Preparing…' : 'Share with audio'}</Text></TouchableOpacity>
-          </View>
+    <BottomSheet open={open} onClose={onClose} closeLabel="Close diagnostics" dim={false} style={[styles.sheet, { paddingBottom: 12 + insets.bottom }]}>
+      <View style={styles.row}>
+        <Text style={styles.title}>Audio diagnostics</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={refresh} style={styles.chip} accessibilityRole="button"><Text style={styles.chipText}>Refresh</Text></TouchableOpacity>
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={share} style={styles.chip} accessibilityRole="button"><Text style={styles.chipText}>Share</Text></TouchableOpacity>
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={() => void shareWithAudio()} disabled={bundling} style={[styles.chip, { backgroundColor: palette.blue }]} accessibilityRole="button"><Text style={styles.chipText}>{bundling ? 'Preparing…' : 'Share with audio'}</Text></TouchableOpacity>
         </View>
-        <Text style={styles.help}>Newest first. Share sends these lines as text; they contain no script or transcript text. Share with audio sends a .zip of the log plus your last 12 recorded lines (your voice).</Text>
-        <ScrollView style={{ marginTop: 10 }}>
-          {lines.length ? lines.map((l, i) => <Text key={i} style={styles.line} selectable>{l}</Text>) : <Text style={styles.help}>No events yet.</Text>}
-        </ScrollView>
       </View>
-    </Modal>
+      <Text style={styles.help}>Newest first. Share sends these lines as text; they contain no script or transcript text. Share with audio sends a .zip of the log plus your last 12 recorded lines (your voice).</Text>
+      <ScrollView style={{ marginTop: 10 }}>
+        {lines.length ? lines.map((l, i) => <Text key={i} style={styles.line} selectable>{l}</Text>) : <Text style={styles.help}>No events yet.</Text>}
+      </ScrollView>
+    </BottomSheet>
   );
 }
 

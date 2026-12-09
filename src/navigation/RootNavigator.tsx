@@ -22,6 +22,7 @@ import HistoryScriptScreen from '../screens/HistoryScriptScreen';
 import DeviceRecordingsScreen from '../screens/DeviceRecordingsScreen';
 import FeedbackScreen from '../screens/FeedbackScreen';
 import ContactScreen from '../screens/ContactScreen';
+import NotificationsScreen from '../screens/NotificationsScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -54,6 +55,7 @@ export default function RootNavigator() {
       <Stack.Screen name="DeviceRecordings" component={DeviceRecordingsScreen} />
       <Stack.Screen name="Feedback" component={FeedbackScreen} />
       <Stack.Screen name="Contact" component={ContactScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
 
       {/* Immersive (no gestures / full screen) */}
       <Stack.Group screenOptions={{ animation: 'fade', gestureEnabled: false }}>

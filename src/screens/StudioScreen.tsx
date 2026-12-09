@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Modal, ScrollView, Animated, useWindowDimensions, AppState, Platform, Pressable } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, ScrollView, Animated, useWindowDimensions, AppState, Platform, Pressable } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from '../components/Icon';
+import BottomSheet from '../components/BottomSheet';
 import type { IconName } from '../components/icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType } from 'expo-camera';
@@ -991,29 +992,26 @@ export default function StudioScreen({ navigation, route }: Props) {
       </SafeAreaView>
 
       <DiagSheet open={diagOpen} onClose={() => setDiagOpen(false)} />
-      <Modal visible={aidsOpen} transparent animationType="slide" onRequestClose={closeAids} statusBarTranslucent navigationBarTranslucent>
-        <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeAids} accessibilityLabel="Close teleprompter settings" />
-        <View style={styles.aids}>
-          {/* Bottom inset: the last setting must clear the gesture bar / 3-button nav. */}
-          <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 20 + insets.bottom, gap: 16 }}>
-            <View>
-              <Text style={styles.aidsTitle}>Teleprompter</Text>
-              <Text style={styles.aidsHelp}>How the script looks over your camera. Saved for next time — it never changes your recording. Drag the bar on the script to move it.</Text>
-            </View>
-            <Aid label="Position" help="Where the script sits. Bottom keeps it off your face." options={[['0', 'Top'], ['0.5', 'Middle'], ['1', 'Bottom']]} value={String(ps.position <= 0.25 ? 0 : ps.position >= 0.75 ? 1 : 0.5)} onPick={(v) => updatePs({ position: Number(v) })} />
-            <Aid label="Display" help="Compact shows only the current line, smaller, in a tighter box." options={[['standard', 'Standard'], ['compact', 'Compact']]} value={ps.compact ? 'compact' : 'standard'} onPick={(v) => updatePs({ compact: v === 'compact' })} />
-            <Aid label="Text size" help="How large the lines appear." options={[['0.85', 'S'], ['1', 'M'], ['1.25', 'L'], ['1.5', 'XL']]} value={String(ps.textScale)} onPick={(v) => updatePs({ textScale: Number(v) })} />
-            <Aid label="Background" help="How dark the box behind the script is." options={[['low', 'Light'], ['medium', 'Medium'], ['high', 'Dark']]} value={ps.opacity} onPick={(v) => updatePs({ opacity: v as PrompterSettings['opacity'] })} />
-            <Aid label="Context" help="Show the line before and the line after, faded, around the current one." options={[['both', 'Show'], ['none', 'Hide']]} value={ps.context} onPick={(v) => updatePs({ context: v as PrompterSettings['context'] })} />
-            <Aid label="Cue level" help="How much of your lines to show — full text, a first-word cue, or hidden to test memory." options={[['full', 'Full'], ['cue', 'Cue'], ['hide', 'Hide']]} value={ps.cueMode} onPick={(v) => updatePs({ cueMode: v as PrompterSettings['cueMode'] })} />
-            <Aid label="Mirror" help="Flips the text for teleprompter glass / reflector rigs." options={[['off', 'Off'], ['on', 'On']]} value={ps.mirror ? 'on' : 'off'} onPick={(v) => updatePs({ mirror: v === 'on' })} />
-            <Aid label="Script" help="Hide the script for a clean frame." options={[['on', 'Show'], ['off', 'Hide']]} value={ps.captions ? 'on' : 'off'} onPick={(v) => updatePs({ captions: v === 'on' })} />
-            <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={closeAids} style={[styles.primary, { alignSelf: 'stretch' }]} accessibilityRole="button">
-              <Text style={styles.primaryText}>Done</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-      </Modal>
+      <BottomSheet open={aidsOpen} onClose={closeAids} closeLabel="Close teleprompter settings" dim={false} style={styles.aids}>
+        {/* Bottom inset: the last setting must clear the gesture bar / 3-button nav. */}
+        <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 20 + insets.bottom, gap: 16 }}>
+          <View>
+            <Text style={styles.aidsTitle}>Teleprompter</Text>
+            <Text style={styles.aidsHelp}>How the script looks over your camera. Saved for next time — it never changes your recording. Drag the bar on the script to move it.</Text>
+          </View>
+          <Aid label="Position" help="Where the script sits. Bottom keeps it off your face." options={[['0', 'Top'], ['0.5', 'Middle'], ['1', 'Bottom']]} value={String(ps.position <= 0.25 ? 0 : ps.position >= 0.75 ? 1 : 0.5)} onPick={(v) => updatePs({ position: Number(v) })} />
+          <Aid label="Display" help="Compact shows only the current line, smaller, in a tighter box." options={[['standard', 'Standard'], ['compact', 'Compact']]} value={ps.compact ? 'compact' : 'standard'} onPick={(v) => updatePs({ compact: v === 'compact' })} />
+          <Aid label="Text size" help="How large the lines appear." options={[['0.85', 'S'], ['1', 'M'], ['1.25', 'L'], ['1.5', 'XL']]} value={String(ps.textScale)} onPick={(v) => updatePs({ textScale: Number(v) })} />
+          <Aid label="Background" help="How dark the box behind the script is." options={[['low', 'Light'], ['medium', 'Medium'], ['high', 'Dark']]} value={ps.opacity} onPick={(v) => updatePs({ opacity: v as PrompterSettings['opacity'] })} />
+          <Aid label="Context" help="Show the line before and the line after, faded, around the current one." options={[['both', 'Show'], ['none', 'Hide']]} value={ps.context} onPick={(v) => updatePs({ context: v as PrompterSettings['context'] })} />
+          <Aid label="Cue level" help="How much of your lines to show — full text, a first-word cue, or hidden to test memory." options={[['full', 'Full'], ['cue', 'Cue'], ['hide', 'Hide']]} value={ps.cueMode} onPick={(v) => updatePs({ cueMode: v as PrompterSettings['cueMode'] })} />
+          <Aid label="Mirror" help="Flips the text for teleprompter glass / reflector rigs." options={[['off', 'Off'], ['on', 'On']]} value={ps.mirror ? 'on' : 'off'} onPick={(v) => updatePs({ mirror: v === 'on' })} />
+          <Aid label="Script" help="Hide the script for a clean frame." options={[['on', 'Show'], ['off', 'Hide']]} value={ps.captions ? 'on' : 'off'} onPick={(v) => updatePs({ captions: v === 'on' })} />
+          <TouchableOpacity activeOpacity={PRESS_OPACITY} onPress={closeAids} style={[styles.primary, { alignSelf: 'stretch' }]} accessibilityRole="button">
+            <Text style={styles.primaryText}>Done</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </BottomSheet>
     </View>
   );
 }
