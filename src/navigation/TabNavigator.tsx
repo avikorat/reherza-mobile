@@ -1,9 +1,26 @@
-import React, { useContext, useEffect, useState } from 'react';
-import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { BottomTabBarHeightCallbackContext, createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View, type NativeSyntheticEvent } from 'react-native';
+import { isLiquidGlassAvailable } from 'expo-glass-effect';
+import { Tabs, type TabSelectedEvent } from 'react-native-screens';
+import {
+  createNavigatorFactory,
+  TabActions,
+  TabRouter,
+  useNavigationBuilder,
+  type DefaultNavigatorOptions,
+  type ParamListBase,
+  type TabActionHelpers,
+  type TabNavigationState,
+  type TabRouterOptions,
+} from '@react-navigation/native';
+import {
+  BottomTabBarHeightCallbackContext,
+  BottomTabBarHeightContext,
+  createBottomTabNavigator,
+  type BottomTabBarProps,
+} from '@react-navigation/bottom-tabs';
 import Icon from '../components/Icon';
-import type { IconName } from '../components/icons';
+import { ICONS as SYMBOLS, type IconName } from '../components/icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../ThemeContext';
 import { fonts, material, palette } from '../theme';
@@ -29,10 +46,75 @@ const ICONS: Record<keyof TabParamList, IconName> = {
 // active tab on a Highlight Blue pill.
 const PILL_HEIGHT = 64;
 const PILL_INSET = 16;
-// iOS 26 and later: the bar is Liquid Glass, Apple's own material, as the
-// system tab bar is. Android and older iOS keep the solid pill.
-const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
+// iOS 26 and later: the system tab bar itself (NativeTabNavigator below), so
+// the bar is Apple's Liquid Glass. Android and older iOS keep the solid pill.
+const GLASS = Platform.OS === 'ios' && isLiquidGlassAvailable();
 const pill = { position: 'absolute', left: PILL_INSET, right: PILL_INSET, top: 0, height: PILL_HEIGHT } as const;
+
+type NativeTabOptions = { title?: string };
+
+// The system tab bar (UITabBarController) under React Navigation's tab
+// router. A glass view behind a JS bar is a still picture of the material:
+// UIKit draws the real one, with the selected tab's glass bubble, the lens as
+// it moves between tabs, and the bar adapting to what scrolls under it.
+function NativeTabNavigator({
+  initialRouteName,
+  backBehavior,
+  children,
+  screenOptions,
+}: DefaultNavigatorOptions<ParamListBase, TabNavigationState<ParamListBase>, NativeTabOptions, {}> & TabRouterOptions) {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { state, descriptors, navigation, NavigationContent } = useNavigationBuilder<
+    TabNavigationState<ParamListBase>,
+    TabRouterOptions,
+    TabActionHelpers<ParamListBase>,
+    NativeTabOptions,
+    {}
+  >(TabRouter, { initialRouteName, backBehavior, children, screenOptions });
+  // The last selection native confirmed: JS requests build on it, and native
+  // turns down a request made before a newer tap landed.
+  const provenance = useRef(0);
+  const selected = state.routes[state.index].key;
+  // A tab renders once first opened, as the JS navigator's lazy tabs do.
+  const opened = useRef(new Set<string>()).current;
+  opened.add(selected);
+  return (
+    <NavigationContent>
+      {/* ponytail: the system bar's standard height, not measured; screens
+          pad their scroll content by this plus 24 pt. */}
+      <BottomTabBarHeightContext.Provider value={49 + insets.bottom}>
+        <Tabs.Host
+          navStateRequest={{ selectedScreenKey: selected, baseProvenance: provenance.current }}
+          rejectStaleNavStateUpdates
+          onTabSelected={({ nativeEvent: e }: NativeSyntheticEvent<TabSelectedEvent>) => {
+            provenance.current = e.provenance;
+            const route = state.routes.find((r) => r.key === e.selectedScreenKey);
+            if (route && route.key !== selected) navigation.dispatch({ ...TabActions.jumpTo(route.name), target: state.key });
+          }}
+          colorScheme={theme.key === 'stage' ? 'dark' : 'light'}
+          ios={{ tabBarTintColor: theme.text }}
+        >
+          {state.routes.map((route) => (
+            <Tabs.Screen
+              key={route.key}
+              screenKey={route.key}
+              title={descriptors[route.key].options.title ?? route.name}
+              // Screens already pad for the bar themselves.
+              ios={{ icon: { type: 'sfSymbol', name: SYMBOLS[ICONS[route.name as keyof TabParamList]][0] }, overrideScrollViewContentInsetAdjustmentBehavior: false }}
+            >
+              {opened.has(route.key) ? descriptors[route.key].render() : null}
+            </Tabs.Screen>
+          ))}
+        </Tabs.Host>
+      </BottomTabBarHeightContext.Provider>
+    </NavigationContent>
+  );
+}
+
+const NativeTab = createNavigatorFactory<TabNavigationState<ParamListBase>, NativeTabOptions, {}, typeof NativeTabNavigator>(
+  NativeTabNavigator
+)<TabParamList>();
 
 // Android (Material 3 review): the NavigationBar. 80dp on surfaceContainer
 // above the system bars, four destinations, the selected one's 24dp icon on a
@@ -107,6 +189,17 @@ export default function TabNavigator() {
     void ensureLocalModels();
     void ensureOfflineSpeechModel();
   }, []);
+  // The web's top-level destinations: Dashboard, the Reherza Library,
+  // History and Settings (the account menu's other entries live inside).
+  const screens = (
+    <>
+      <Tab.Screen name="Home" component={HomeScreen} options={{ title: 'Dashboard' }} />
+      <Tab.Screen name="Library" component={PlayhouseScreen} />
+      <Tab.Screen name="History" component={HistoryScreen} />
+      <Tab.Screen name="Settings" component={ProfileScreen} />
+    </>
+  );
+  if (GLASS) return <NativeTab.Navigator>{screens}</NativeTab.Navigator>;
   return (
     <Tab.Navigator
       tabBar={material ? (props) => <MaterialNavigationBar {...props} /> : undefined}
@@ -128,15 +221,9 @@ export default function TabNavigator() {
           paddingBottom: bottomGap + 4,
           paddingHorizontal: PILL_INSET + 6,
         },
-        tabBarBackground: () =>
-          GLASS ? (
-            <GlassView glassEffectStyle="regular" colorScheme={theme.key === 'stage' ? 'dark' : 'light'} style={[pill, { borderRadius: PILL_HEIGHT / 2 }]} />
-          ) : (
-            <View style={[pill, { borderRadius: PILL_HEIGHT / 2, backgroundColor: theme.tabBar }]} />
-          ),
-        // The selected tab's capsule: a see-through tint on glass, as on the
-        // system bar; a darker grey on the solid pill.
-        tabBarActiveBackgroundColor: theme.key === 'stage' ? 'rgba(255,255,255,0.12)' : GLASS ? 'rgba(10,16,32,0.08)' : palette.slate200,
+        tabBarBackground: () => <View style={[pill, { borderRadius: PILL_HEIGHT / 2, backgroundColor: theme.tabBar }]} />,
+        // The selected tab's capsule: a darker grey on the solid pill.
+        tabBarActiveBackgroundColor: theme.key === 'stage' ? 'rgba(255,255,255,0.12)' : palette.slate200,
         // The selected capsule pads its icon and label in from its edges, so
         // the label never sits on the capsule's curve. Labels keep their size,
         // as the system tab bar's do: Dynamic Type would push them out of the
@@ -149,12 +236,7 @@ export default function TabNavigator() {
         tabBarIcon: ({ color }) => <Icon name={ICONS[route.name]} size={22} color={color} />,
       })}
     >
-      {/* The web's top-level destinations: Dashboard, the Reherza Library,
-          History and Settings (the account menu's other entries live inside). */}
-      <Tab.Screen name="Home" component={HomeScreen} options={{ title: 'Dashboard' }} />
-      <Tab.Screen name="Library" component={PlayhouseScreen} />
-      <Tab.Screen name="History" component={HistoryScreen} />
-      <Tab.Screen name="Settings" component={ProfileScreen} />
+      {screens}
     </Tab.Navigator>
   );
 }

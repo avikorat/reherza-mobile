@@ -7,6 +7,8 @@ const users = new Map(); // email -> user
 const projects = new Map();
 const sessions = new Map();
 const projectVoices = new Map(); // projectId -> [{speaker,voiceId,voiceName}]
+let purchasedMilli = 0;
+const appleTokens = new Set();
 let nextId = 1;
 const uuid = (p) => `${p}-${String(nextId++).padStart(4, '0')}`;
 
@@ -291,7 +293,19 @@ http.createServer((req, res) => {
     if (path === '/usage/me')
       return send(res, 200, { costMicrosUsed: 1830000, costLimitMicros: 5000000, charsUsed: 42150, charLimit: 100000,
         analysesUsed: 12, analysisLimit: 30, exceeded: false, analysesExceeded: false, isMasterAdmin: false,
-        creditsUsedMilli: 6000, creditLimitMilli: 20000, purchasedMilli: 0, creditsRemainingMilli: 14000, creditsExhausted: false });
+        creditsUsedMilli: 6000, creditLimitMilli: 20000, purchasedMilli, creditsRemainingMilli: 14000 + purchasedMilli, creditsExhausted: false });
+    // App Store purchases: lists products and trusts any token (a real server verifies Apple's signature).
+    if (path === '/billing/apple/products')
+      return send(res, 200, { appAccountToken: '00000000-0000-4000-8000-000000000001', products: [
+        { productId: 'com.reherza.app.plan.monthly', type: 'subscription', planId: 'plan_monthly', creditsMilli: 30000 },
+        { productId: 'com.reherza.app.credits.10', type: 'credits', creditsMilli: 10000 },
+      ] });
+    if (path === '/billing/apple/confirm') {
+      const alreadyGranted = appleTokens.has(body.purchaseToken);
+      appleTokens.add(body.purchaseToken);
+      if (!alreadyGranted && body.productId === 'com.reherza.app.credits.10') purchasedMilli += 10000;
+      return send(res, 200, { status: 'entitled', alreadyGranted });
+    }
     if (path === '/billing/subscription/cancel') return send(res, 200, { ok: true });
     if (path === '/billing/subscription' && req.method === 'GET') return send(res, 200, null);
     if (path === '/healthz') return send(res, 200, { status: 'ok' });

@@ -2426,6 +2426,11 @@ expo-glass-effect@~57.0.5:
   resolved "https://registry.npmjs.org/expo-glass-effect/-/expo-glass-effect-57.0.5.tgz"
   integrity sha512-eVKCW0l+RmkyVMoeSd46NR1KWIE9FL/h91tO10Qvd4RLIpK1FgLpH65z3AWPrDLjssDt3mJEBNde31HznJnf0A==
 
+expo-iap@~6.7.3:
+  version "6.7.3"
+  resolved "https://registry.npmjs.org/expo-iap/-/expo-iap-6.7.3.tgz"
+  integrity sha512-DLzsRRZXw+bTEn2lsD67bUaY+bX5EjlIooh9jcfSzI3PGEooaJWcAwVHzXqHGo+oDkqXVQ+8naUAqoCoOz6KeQ==
+
 expo-keep-awake@~57.0.2:
   version "57.0.2"
   resolved "https://registry.npmjs.org/expo-keep-awake/-/expo-keep-awake-57.0.2.tgz"

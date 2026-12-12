@@ -61,6 +61,34 @@ export function creditsLabel(milli: number | undefined): string {
   return `${t} ${t === '1' ? 'credit' : 'credits'}`;
 }
 
+/** Apple's subscription period → "per month", "every 3 months". */
+export function billingPeriodLabel(unit: string | null | undefined, count: string | null | undefined): string | undefined {
+  if (!unit || unit === 'empty') return undefined;
+  const n = Number(count) || 1;
+  return n === 1 ? `per ${unit}` : `every ${n} ${unit}s`;
+}
+
+/** What to tell the user after Apple's payment sheet; null when they cancelled.
+ *  Any status that isn't a settled answer means the payment may have gone
+ *  through, so it must never read as "failed, try again". */
+export function purchaseMessage(status: string, type: 'subscription' | 'credits'): { title: string; description?: string; variant?: 'destructive' } | null {
+  switch (status) {
+    case 'cancelled':
+      return null;
+    case 'entitled':
+      return { title: type === 'credits' ? 'Credits added' : "You're subscribed" };
+    case 'store_pending':
+      return { title: 'Waiting for approval', description: 'This finishes by itself once the payment is approved.' };
+    case 'ownership_conflict':
+      return { title: 'This purchase belongs to another Reherza account', description: 'Sign in to that account to use it.', variant: 'destructive' };
+    case 'invalid':
+    case 'test_account_restricted':
+      return { title: "We couldn't confirm this purchase", description: 'If you were charged, contact support from Settings.', variant: 'destructive' };
+    default:
+      return { title: 'Payment received', description: `Your ${type === 'credits' ? 'credits' : 'plan'} will appear shortly. You don't need to buy again.` };
+  }
+}
+
 // Parse progress is an estimate anchored to when the parse started, so the
 // dashboard tile and the script page always show the same figure.
 const TAU_MS = 35_000;

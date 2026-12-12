@@ -198,6 +198,7 @@ export default function NewScriptScreen({ navigation }: Props) {
               <Text style={{ ...fonts.regular, fontSize: 13, lineHeight: 19, color: theme.muted, marginTop: 2 }}>
                 You have {creditsLabel(accountMilli ?? 0)} left, and a script costs {creditsLabel(milliPerCredit)} per page. You can still rehearse the scripts already on your dashboard.
               </Text>
+              <TextButton align="left" label="View plan & credits" onPress={() => navigation.navigate('Billing')} />
             </View>
           </View>
         ) : null}

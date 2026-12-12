@@ -330,7 +330,9 @@ export default function ScriptDetailScreen({ navigation, route }: Props) {
               </View>
             </View>
             <View style={{ gap: 8, marginTop: 14 }}>
-              {limitReached && !canReprocessNow ? null : (
+              {limitReached && !canReprocessNow ? (
+                <GradientButton small label="View plan & credits" onPress={() => navigation.navigate('Billing')} />
+              ) : (
                 <GradientButton
                   small
                   disabled={retrying}

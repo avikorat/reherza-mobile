@@ -33,6 +33,7 @@
     "expo-file-system": "~57.0.7",
     "expo-font": "~57.0.4",
     "expo-glass-effect": "~57.0.5",
+    "expo-iap": "~6.7.3",
     "expo-keep-awake": "~57.0.2",
     "expo-linear-gradient": "~57.0.2",
     "expo-network": "~57.0.3",
@@ -64,5 +65,12 @@
     "patch-package": "^8.0.0",
     "typescript": "~6.0.3"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": ["expo-iap"]
+      }
+    }
+  }
 }

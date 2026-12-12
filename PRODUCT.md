@@ -82,9 +82,9 @@ claim is the unbroken line from a PDF of sides to a submitted tape.
 page/word limits) and AI parsing; character selection; per-speaker voice
 assignment and TTS with baseline/enhanced profiles; live rehearsal sessions with
 transcription and delivery analysis; Playhouse demo scenes; self-tape record,
-review, upload, download and delete; usage/credit tracking; plan and credit status with cancel (purchases are web-only:
-no in-app checkout, prices or upgrade links, per App Store 3.1.1 / Play payments
-policy); recording history; product feedback; support contact; waitlist when
+review, upload, download and delete; usage/credit tracking; plan and credit status with cancel; on iOS, plans
+and credit packs through the App Store (Android sells nothing and never links to
+web checkout, per Play payments policy); recording history; product feedback; support contact; waitlist when
 signups are closed; account deletion.
 
 **Technical constraints:**

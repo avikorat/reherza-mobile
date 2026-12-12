@@ -6,7 +6,9 @@ import { splitCue } from '../lib/rehearsal';
 import { spokenDialogue } from '../lib/format';
 import { API_URL } from '../config';
 import { cached } from '../lib/offline';
+import type { PurchaseConfirmation, PurchaseConfirmationRequest } from 'expo-iap';
 import type {
+  AppleCatalog,
   CreditStatus,
   DeliveryAnalysis,
   FeedbackBody,
@@ -299,17 +301,19 @@ export const History = {
   forProject: (projectId: string) => api<HistoryDetail>(`/history/${projectId}`),
 };
 
-// Read-only on purpose. Plans, credit packs and card changes are bought on the
-// web with Stripe; selling digital goods in-app without Apple IAP / Google Play
-// Billing breaks App Store 3.1.1 and Play's payments policy, and so does linking
-// out to buy. The Stripe purchase routes (checkout, credits/checkout, portal,
-// change-plan, setup-intent, invoices/:id/pay, customer/address, …) are
-// therefore not called from this app. Cancelling is not a purchase, so it stays.
+// On iOS, plans and credit packs are sold through the App Store (lib/store).
+// The Stripe purchase routes (checkout, credits/checkout, portal, change-plan,
+// …) are never called from this app, and it never links out to them: both break
+// App Store 3.1.1 and Play's payments policy. Android still sells nothing.
 export const Billing = {
   subscription: () => api<Subscription | null>('/billing/subscription'),
   credits: () => api<CreditStatus>('/billing/credits'),
   cancel: (atPeriodEnd = true) =>
     api<{ ok: boolean }>('/billing/subscription/cancel', { method: 'POST', body: { atPeriodEnd } }),
+  appleProducts: () => api<AppleCatalog>('/billing/apple/products'),
+  /** Verifies one App Store transaction and grants it. Idempotent on the server. */
+  appleConfirm: (body: PurchaseConfirmationRequest) =>
+    api<PurchaseConfirmation>('/billing/apple/confirm', { method: 'POST', body, timeout: 25000 }),
 };
 
 // ── Product feedback ───────────────────────────────────────────────────

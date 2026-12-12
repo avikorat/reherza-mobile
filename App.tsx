@@ -14,6 +14,7 @@ import ReherzaSplash from './src/components/splash/ReherzaSplash';
 import RootNavigator from './src/navigation/RootNavigator';
 import { setUnauthorizedHandler } from './src/api';
 import { configureNotifications, openFromNotification, syncPush } from './src/lib/notifications';
+import { startStore } from './src/lib/store';
 import type { RootStackParamList } from './src/types';
 import { themes } from './src/theme';
 
@@ -53,6 +54,9 @@ function Root({ fontsLoaded }: { fontsLoaded: boolean }) {
   useEffect(() => {
     if (user) void syncPush();
   }, [user?.id]);
+
+  // Purchases belong to the signed-in account, so each account gets its own flow.
+  useEffect(() => (user ? startStore() : undefined), [user?.id]);
 
   // A tapped notification, including the one that launched the app, opens
   // the screen it's about once the navigator is up.

@@ -18,10 +18,11 @@ Based on the privacy policy (reherza.com/privacy) and what the app sends.
 | User Content → Photos or Videos | Self-tapes saved to the account | Yes | No |
 | User Content → Other User Content | Scripts you import; Feedback form answers (purpose: also Analytics) | Yes | No |
 | Usage Data → Product Interaction | Rehearsal history (lines run, duration, scores) | Yes | No |
+| Purchases → Purchase History | Plans and credits bought in the app | Yes | No |
 | Diagnostics → Other Diagnostic Data | Server logs: app version, OS, timestamps (policy §7) | Yes | No |
 
 Purpose for every row: **App Functionality**. Tracking: **No** (no ads, no third-party analytics).
-Not collected by the app: location, contacts, purchases (there are none in the app), health, browsing history.
+Not collected by the app: location, contacts, health, browsing history.
 OpenAI and ElevenLabs process data on Reherza's behalf; they're covered by the rows above.
 
 ## 2. Age rating (App Information → Age Rating)
@@ -61,7 +62,8 @@ Permissions: the microphone is used only while a scene runs (speech recognition
 on the device, and recording your own lines for feedback). The camera is used only
 in Self Tape.
 
-The app has no in-app purchases. Account deletion: Settings tab → Delete account.
+Plans and extra credits are in-app purchases: Settings > Subscription. Restore
+purchases and the terms are on the same screen. Account deletion: Settings tab → Delete account.
 ```
 
 ## 4. TestFlight (TestFlight → Test Information)
@@ -81,7 +83,8 @@ It's required once you add external testers.
 - **Screenshots:** iPhone 6.9" (1320 × 2868, portrait), 3 to 10 of them. iPad isn't needed
   (`supportsTablet: false`).
 - **Pricing and Availability:** Free, plus the countries you want.
-- **Review risk, guideline 3.1.1 / 3.1.3(b):** credits and plans are sold only on the website,
-  and they unlock features in the app. Apple can ask for those to be offered as in-app purchases
-  too. Decide how you'll answer this before you submit.
+- **In-app purchases:** sign the Paid Apps agreement (Business), create the products, put the
+  subscriptions in one subscription group, and attach them all to the version you submit. If the
+  backend lists no Apple products, the app shows none, so check `/billing/apple/products` in
+  production first. Add a Terms of Use link to the description (Apple requires it for subscriptions).
 - **Privacy policy:** it says Apple Sign-In isn't offered. Update it when you enable social sign-in.

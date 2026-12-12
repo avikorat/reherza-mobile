@@ -266,6 +266,8 @@ export interface Subscription {
   cancelAtPeriodEnd: boolean;
   autoAnalyze?: boolean;
   planDetails?: Plan | null;
+  /** Who bills it; absent = Stripe (the web). Only Apple can cancel an Apple one. */
+  provider?: 'stripe' | 'apple';
 }
 
 export interface SelfTape {
@@ -278,7 +280,24 @@ export interface SelfTape {
   createdAt: string;
 }
 
-/** Extra purchased credits (bought on the web). Milli-credits: 1000 = one credit. */
+/** One thing the app sells through the App Store. Names and prices come from Apple. */
+export interface AppleProduct {
+  /** The App Store Connect product id. */
+  productId: string;
+  type: 'subscription' | 'credits';
+  /** Credits it grants, in thousandths. For a subscription, its monthly allowance. */
+  creditsMilli: number;
+  /** The plan a subscription gives, matching `Subscription.planId`. */
+  planId?: string;
+}
+
+export interface AppleCatalog {
+  /** UUID Apple stamps on every payment, so the server knows whose it is. */
+  appAccountToken: string;
+  products: AppleProduct[];
+}
+
+/** Extra purchased credits. Milli-credits: 1000 = one credit. */
 export interface CreditStatus {
   enabled: boolean;
   validityDays: number;

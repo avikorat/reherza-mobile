@@ -18,6 +18,7 @@ import { LEGAL_DOCUMENTS } from '../legal';
 import { fonts, radii, PRESS_OPACITY, controlPill, material, md, typo } from '../theme';
 import { ListRow, Tile } from '../components/Bits';
 import { showMenu } from '../lib/menu';
+import { storeAvailable } from '../lib/store';
 import { listRecordings } from '../lib/recordings';
 import type { RootStackParamList, TabParamList } from '../types';
 
@@ -194,6 +195,7 @@ export default function ProfileScreen({ navigation }: Props) {
             <Text style={[styles.body, { color: theme.muted, marginTop: 6 }]}>
               This action is permanent and cannot be undone. Your profile is anonymised and you'll be signed out immediately. Type{' '}
               <Text style={{ ...fonts.bold, color: theme.text }}>{DELETE_WORD}</Text> below to confirm.
+              {storeAvailable ? ' If you subscribed through the App Store, also cancel there: deleting your account doesn\'t stop Apple\'s billing.' : ''}
             </Text>
             <TextInput
               value={typed}

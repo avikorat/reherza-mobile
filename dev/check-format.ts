@@ -1,6 +1,6 @@
 // Run: node dev/check-format.ts — the display rules shared with the web.
 import assert from 'node:assert/strict';
-import { creditsLabel, formatCredits, formatScriptTitle, parseProgressPercent, parseProgressStage, sentenceCase, spokenDialogue, spokenDialogueCount, toE164 } from '../src/lib/format.ts';
+import { billingPeriodLabel, purchaseMessage, creditsLabel, formatCredits, formatScriptTitle, parseProgressPercent, parseProgressStage, sentenceCase, spokenDialogue, spokenDialogueCount, toE164 } from '../src/lib/format.ts';
 
 assert.equal(formatScriptTitle('BCPE_CHARLIE_Sides_9.pdf'), 'BCPE Charlie Sides 9');
 assert.equal(formatScriptTitle('openingNight-act2.docx'), 'Opening Night Act 2');
@@ -35,3 +35,14 @@ assert.equal(sentenceCase('Import PDF via AI'), 'Import PDF via AI');
 assert.equal(sentenceCase('Continue with Google'), 'Continue with Google');
 assert.equal(sentenceCase('Sign In'), 'Sign in');
 console.log('format helpers ok');
+
+assert.equal(billingPeriodLabel('month', '1'), 'per month');
+assert.equal(billingPeriodLabel('month', '3'), 'every 3 months');
+assert.equal(billingPeriodLabel('empty', null), undefined);
+// Money may have moved: an unsettled purchase never reads as a failure.
+for (const s of ['failed', 'verified', 'linked', 'verification_delayed']) {
+  assert.equal(purchaseMessage(s, 'credits')?.title, 'Payment received');
+  assert.equal(purchaseMessage(s, 'credits')?.variant, undefined);
+}
+assert.equal(purchaseMessage('cancelled', 'credits'), null);
+assert.equal(purchaseMessage('entitled', 'subscription')?.title, "You're subscribed");
